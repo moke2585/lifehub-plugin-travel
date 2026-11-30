@@ -1,21 +1,23 @@
 # 旅迹插件（LifeHub）
 
-[LifeHub](https://github.com/moke2585/lifehub) 的第一方旅行足迹插件。按“中国 → 省 → 市 → 区县”逐级点亮地区，为地区打五星评分、写下多条旅行评论，并生成评分榜与高清地图。
+[LifeHub](https://github.com/moke2585/lifehub) 的第一方旅行足迹插件，以独立 headless APK 分发。按“中国 → 省 → 市 → 区县”逐级点亮地区，为地区打五星评分、写下多条旅行评论，并生成评分榜与高清地图。
 
 | 项 | 值 |
 |---|---|
 | 插件 ID | `com.lifehub.plugin.travel` |
-| 名称 | 旅迹 |
-| 版本 | 3.0.0 |
+| APK 包名 | `com.lifehub.plugin.travel` |
+| Provider authority | `com.lifehub.plugin.travel.provider` |
+| 版本 | 3.0.0（versionCode 1） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 3 |
 | 页面 | 7 |
 | 能力 | `ui.action`、`storage.private` |
+| APK 协议 | v2（大响应分片） |
 
 ## 功能
 
 - 全国地图：同时绘制省界与市界，点击省份进入省页；南海诸岛九段线插图。
-- 逐级下钻：34 个省级区域、370 个城市；城市页展示区县边界，东莞、中山、儋州、嘉峪关、天门、石河子、五家渠、北屯、铁门关、昆玉等直筒子市/省直辖单位展示乡镇街道。
+- 逐级下钻：34 个省级区域、370 个城市；城市页展示区县边界，直筒子市/省直辖单位展示乡镇街道。
 - 点亮：已点亮地区以深绿色填充；一级页只显示省名与省评分。
 - 地区评分：五星控件，同一地区只保留一个评分并可修改；未点亮也可以评分。
 - 评分聚合：市评分 = 下属已点亮且有评分的区县均分；省评分 = 下属已点亮且有评分的市均分。
@@ -37,9 +39,9 @@
 | `ranking` | 评分榜 |
 | `region_search` | 搜索地区 |
 
-## 数据
+## 数据与迁移
 
-旧版内置形态的数据保存在宿主 `PluginStorage`，首次安装 APK 时按以下集合迁移：
+旧版内置形态的数据保存在宿主 `PluginStorage`，首次安装 APK 时迁移以下集合：
 
 | 集合 | 内容 |
 |---|---|
@@ -49,7 +51,7 @@
 
 `dataSchemaVersion = 3`：v1 备注转为未评分评论，v2 随评评分聚合为地区评分，点亮记录保持不变；重复迁移不会产生重复数据。
 
-当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留作为回滚保险。
+当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留；卸载 APK 会删除插件数据库，重新安装后可从宿主旧库再次迁移。
 
 ## 地图资产与授权
 
@@ -65,6 +67,28 @@ src/main/assets/plugins/com.lifehub.plugin.travel/data/
 - 缺少区县的直筒子市与省直辖县级单位（东莞、中山、儋州、嘉峪关、天门、石河子、五家渠、北屯、铁门关、昆玉）使用 [OpenStreetMap](https://www.openstreetmap.org/copyright) 的乡镇街道边界（© OpenStreetMap contributors，[ODbL](https://opendatacommons.org/licenses/odbl/)）。
 - 所有地图均为离线资产，插件不声明网络权限，运行时无在线请求。
 
+## 仓库结构
+
+```text
+lifehub-plugin-travel/
+├── build.gradle.kts                 # :plugins:travel，插件共享库
+├── src/main/java/com/lifehub/app/plugins/TravelPlugin.kt
+├── src/main/assets/plugins/com.lifehub.plugin.travel/
+│   ├── manifest.json
+│   ├── pages/*.json
+│   └── data/                        # 414 个地图资产
+├── src/test/java/com/lifehub/app/plugins/TravelPluginTest.kt
+└── apk/                             # :plugins:travel-apk，headless APK
+    ├── build.gradle.kts
+    └── src/main/
+        ├── AndroidManifest.xml
+        └── java/com/lifehub/plugin/travel/apk/
+            ├── TravelApkProvider.kt
+            └── TravelApkStorage.kt
+```
+
+宿主不再内置旅迹；`:plugins:travel` 作为共享库被 APK 引用，manifest、页面与地图资产随 APK 打包，由 provider 读取并返回给宿主。
+
 ## 构建与测试
 
 本仓库不能单独构建：`plugin-api`、`plugin-runtime` 与宿主构建脚本位于同级宿主仓库。请把本仓库与 `lifehub` 放在同一父目录。
@@ -78,14 +102,55 @@ cd ..\lifehub
 # 插件包校验
 .\gradlew.bat :dev-harness:validatePlugins
 
-# 构建旅迹 APK（含全部地图资产）
+# 调试 APK（含全部地图资产，约 5.6 MB）
 .\gradlew.bat :plugins:travel-apk:assembleDebug
+
+# 签名的发布 APK（需要 lifehub.release.* 或 LIFEHUB_RELEASE_* 签名配置）
+.\gradlew.bat :plugins:travel-apk:assembleRelease
 ```
 
-## 分发形态
+产物：
 
-旅迹以独立 headless APK 插件分发。APK 插件协议 v2 支持大响应分片：单次 Binder 仍限制 512 KiB，provider 会把全国地图、导出 PNG 等大响应对应到分片传输，宿主逐块读取并按 SHA-256 校验，单次传输上限 32 MiB。地图资产全部随 APK 离线分发，插件不声明网络权限。
+- Debug：`apk/build/outputs/apk/debug/travel-apk-debug.apk`
+- Release：`apk/build/outputs/apk/release/travel-apk-release.apk`
 
-安装 APK 后，宿主首次启动会把旧内置 `travel_places`、`travel_ratings`、`travel_reviews` 导出为 `PluginDataSnapshot` 并导入插件数据库；迁移成功前不切换入口。契约见 [APK 插件契约 v1](https://github.com/moke2585/lifehub/blob/main/docs/apk-plugin-v1.md)。
+## APK 运行与分片
 
-开发文档：[插件开发指南](https://github.com/moke2585/lifehub/blob/main/docs/plugin-development.md)
+旅迹使用 APK 协议 v2：
+
+- 全国地图 `data` 响应约 915 KB，provider 分 4 片返回；宿主按 256 KiB 分片拉取并校验 SHA-256。
+- 导出 PNG action 响应约 4.4 MB，分 17 片；宿主合并后保存到相册。
+- 单次 Binder 请求仍为 512 KiB；单次传输上限 32 MiB。
+- 地图资产全部随 APK 离线分发，插件不声明网络权限。
+
+协议细节见 [APK 插件契约](https://github.com/moke2585/lifehub/blob/main/docs/apk-plugin-v1.md)。
+
+## 安装与迁移
+
+```powershell
+adb install -r lifehub-plugin-travel\apk\build\outputs\apk\debug\travel-apk-debug.apk
+```
+
+- 首次发现 APK 后，宿主把旧内置的 `travel_places`、`travel_ratings`、`travel_reviews` 导出为 `PluginDataSnapshot` 并导入插件数据库。
+- 迁移失败（例如数据超过 512 KiB）时旧库保留，不写入空数据。
+- 卸载 APK 后宿主不再保留入口；重新安装后再次迁移或通过备份恢复。
+- Debug 与 Release 使用不同签名，切换时需先卸载旧包。
+
+## 发布
+
+推送 `v*` 标签（或手动触发）运行 [.github/workflows/release.yml](.github/workflows/release.yml)：
+
+1. 检出宿主 `main` 与 ledger/memo 到同级构建目录；
+2. 校验标签、`apk/build.gradle.kts` 的 `versionName` 与 manifest 的 `version` 一致；
+3. 使用与宿主相同的签名配置构建 `:plugins:travel-apk:assembleRelease`；
+4. 用 `apksigner` 验签，生成 `plugin-release.json`；
+5. 上传 APK、`.sha256` 与 `plugin-release.json` 到 GitHub Release。
+
+需要配置 Secrets：`LIFEHUB_KEYSTORE_BASE64`、`LIFEHUB_RELEASE_STORE_PASSWORD`、`LIFEHUB_RELEASE_KEY_ALIAS`、`LIFEHUB_RELEASE_KEY_PASSWORD`。索引仓库扫描 Release 后开 PR，合并后签名 `registry.json`。
+
+## 文档
+
+- [插件开发指南](https://github.com/moke2585/lifehub/blob/main/docs/plugin-development.md)
+- [插件 API](https://github.com/moke2585/lifehub/blob/main/docs/api.md)
+- [APK 插件契约](https://github.com/moke2585/lifehub/blob/main/docs/apk-plugin-v1.md)
+- [页面 schema v1](https://github.com/moke2585/lifehub/blob/main/docs/plugin-schema-v1.md)
