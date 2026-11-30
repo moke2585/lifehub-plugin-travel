@@ -39,7 +39,7 @@
 
 ## 数据
 
-数据通过宿主 `PluginStorage` 保存，随宿主备份导出：
+旧版内置形态的数据保存在宿主 `PluginStorage`，首次安装 APK 时按以下集合迁移：
 
 | 集合 | 内容 |
 |---|---|
@@ -48,6 +48,8 @@
 | `travel_reviews` | 旅行评论 |
 
 `dataSchemaVersion = 3`：v1 备注转为未评分评论，v2 随评评分聚合为地区评分，点亮记录保持不变；重复迁移不会产生重复数据。
+
+当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留作为回滚保险。
 
 ## 地图资产与授权
 
@@ -76,12 +78,14 @@ cd ..\lifehub
 # 插件包校验
 .\gradlew.bat :dev-harness:validatePlugins
 
-# 构建包含本插件的调试 APK（含全部地图资产）
-.\gradlew.bat :app:assembleDebug
+# 构建旅迹 APK（含全部地图资产）
+.\gradlew.bat :plugins:travel-apk:assembleDebug
 ```
 
 ## 分发形态
 
-旅迹当前以宿主内置声明式插件分发。地图资产与 `geoMap` 页面数据的体积可能超过 APK 插件 512 KiB 的 Binder 单次载荷上限，因此暂不打包为 APK 插件；如后续拆分资产读取协议，再评估独立分发。契约见 [APK 插件契约 v1](https://github.com/moke2585/lifehub/blob/main/docs/apk-plugin-v1.md)。
+旅迹以独立 headless APK 插件分发。APK 插件协议 v2 支持大响应分片：单次 Binder 仍限制 512 KiB，provider 会把全国地图、导出 PNG 等大响应对应到分片传输，宿主逐块读取并按 SHA-256 校验，单次传输上限 32 MiB。地图资产全部随 APK 离线分发，插件不声明网络权限。
+
+安装 APK 后，宿主首次启动会把旧内置 `travel_places`、`travel_ratings`、`travel_reviews` 导出为 `PluginDataSnapshot` 并导入插件数据库；迁移成功前不切换入口。契约见 [APK 插件契约 v1](https://github.com/moke2585/lifehub/blob/main/docs/apk-plugin-v1.md)。
 
 开发文档：[插件开发指南](https://github.com/moke2585/lifehub/blob/main/docs/plugin-development.md)
