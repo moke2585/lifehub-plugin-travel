@@ -55,12 +55,10 @@ APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交
 
 ## 构建与测试
 
-本仓库不能单独构建，需要与 `lifehub` 同级：
+本仓库独立构建（ADR-0016）：通过 Maven 构件依赖宿主发布的插件 SDK（版本见 gradle.properties 的 lifehubSdkVersion），无需检出宿主或其他插件仓库：
 
 ```powershell
-cd ..\lifehub
-.\gradlew.bat :plugins:travel:testDebugUnitTest
-.\gradlew.bat :dev-harness:validatePlugins
+.\gradlew.bat testDebugUnitTest      # 单元测试 + 包自检（dev-harness 校验 manifest 与页面 schema）
 .\gradlew.bat :plugins:travel-apk:assembleDebug
 ```
 
@@ -70,7 +68,7 @@ cd ..\lifehub
 
 - `manifest.version` 与 `apk/build.gradle.kts` 的 `versionName` 一致。
 - 发布前提升 `versionCode`。
-- 推送 `v*` 标签运行 `.github/workflows/release.yml`；需要四个签名 Secrets。
+- 推送 `v*` 标签运行 `.github/workflows/release.yml`；工作流自 ADR-0016 起独立构建，不再检出宿主；所需 Secrets 不变（四个签名 Secrets）。
 - 索引扫描 PR 合并后签名 `registry.json`。
 
 ## 约定与陷阱
