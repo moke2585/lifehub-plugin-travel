@@ -5,6 +5,16 @@
         android:allowBackup="false"
         android:label="@string/plugin_name">
 
+        <meta-data
+            android:name="com.lifehub.plugin.apk.id"
+            android:value="com.lifehub.plugin.travel" />
+        <meta-data
+            android:name="com.lifehub.plugin.apk.protocol"
+            android:value="2" />
+        <meta-data
+            android:name="com.lifehub.plugin.apk.assets"
+            android:value="plugins/com.lifehub.plugin.travel" />
+
         <provider
             android:name=".TravelApkProvider"
             android:authorities="com.lifehub.plugin.travel.provider"
