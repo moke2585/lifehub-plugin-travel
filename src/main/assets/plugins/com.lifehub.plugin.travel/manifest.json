@@ -1,7 +1,7 @@
 {
   "pluginId": "com.lifehub.plugin.travel",
   "name": "旅迹",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "逐级点亮中国省市与区县，给整个地区打五星评分并写下多条旅行评论。",
   "publisher": "LifeHub",
   "icon": "travel",

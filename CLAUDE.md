@@ -8,7 +8,7 @@ LifeHub 第一方旅行足迹插件，以独立 headless APK 分发。宿主渲�
 
 - 插件 ID / APK 包名：`com.lifehub.plugin.travel`
 - Provider authority：`com.lifehub.plugin.travel.provider`
-- 版本 3.0.0（versionCode 1），数据 schema 3
+- 版本 3.0.1（versionCode 2），数据 schema 3
 - 页面 7，action 7，data handler 13
 - 能力：`ui.action`、`storage.private`
 - APK 协议 v2（大响应分片，单次传输上限 32 MiB）
