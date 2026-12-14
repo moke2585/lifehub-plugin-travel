@@ -2,12 +2,15 @@ package com.lifehub.plugin.travel.apk
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.Base64
+import java.security.MessageDigest
 import com.lifehub.app.plugin.runtime.apk.ApkTransferStore
 import com.lifehub.app.plugins.TravelPlugin
 import com.lifehub.pluginapi.PluginActionContext
@@ -195,17 +198,59 @@ class TravelApkProvider : ContentProvider() {
         putString(PluginApkProtocol.KEY_ERROR, message)
     }
 
+    /** 测试用：覆盖调用方环境；为 null 时读取真实 Binder 与包管理器信息。 */
+    internal var callerEnvironment: CallerEnvironment? = null
+
     private fun isTrustedCaller(): Boolean {
-        val caller = callingPackage
-        if (caller == HOST_PACKAGE || caller == HOST_DEBUG_PACKAGE) return true
-        return Binder.getCallingUid() == Process.myUid()
+        val override = callerEnvironment
+        if (override != null) {
+            return CallerTrust.isTrusted(
+                callerPackage = override.callingPackage,
+                callingUid = override.callingUid,
+                myUid = override.myUid,
+                selfPackage = override.selfPackage,
+                isDebugBuild = override.isDebugBuild,
+                signatureOf = override::signatureSha256,
+            )
+        }
+        return CallerTrust.isTrusted(
+            callerPackage = callingPackage,
+            callingUid = Binder.getCallingUid(),
+            myUid = Process.myUid(),
+            selfPackage = requireNotNull(context).packageName,
+            isDebugBuild = BuildConfig.DEBUG,
+            signatureOf = ::signatureSha256,
+        )
+    }
+
+    /** 调用方 APK 签名证书的 SHA-256 指纹；读不到时返回 null（按不可信处理）。 */
+    private fun signatureSha256(packageName: String): String? {
+        val packageManager = context?.packageManager ?: return null
+        val certificate = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES,
+                )
+                info.signingInfo?.apkContentsSigners?.firstOrNull()
+                    ?: info.signingInfo?.signingCertificateHistory?.firstOrNull()
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+                    .signatures
+                    ?.firstOrNull()
+            }
+        }.getOrNull() ?: return null
+        return runCatching {
+            MessageDigest.getInstance("SHA-256")
+                .digest(certificate.toByteArray())
+                .joinToString(separator = "") { byte -> "%02x".format(byte) }
+        }.getOrNull()
     }
 
     private companion object {
         const val MANIFEST_FILE = "manifest.json"
         const val TRANSFER_DIR = "apk_transfers"
         const val KEY_RECORD_COUNT = "recordCount"
-        const val HOST_PACKAGE = "com.lifehub.app"
-        const val HOST_DEBUG_PACKAGE = "com.lifehub.app.debug"
     }
 }
