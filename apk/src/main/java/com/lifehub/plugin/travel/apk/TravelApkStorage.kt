@@ -177,13 +177,14 @@ class TravelApkStorage(context: Context) : PluginStorage {
         require(raw.toByteArray(Charsets.UTF_8).size <= PluginApkProtocol.MAX_PAYLOAD_BYTES) {
             "备份数据超过 Binder 负载上限"
         }
-        val snapshot = json.decodeFromString<PluginDataSnapshot>(raw)
-        require(snapshot.pluginId == TravelPlugin.PLUGIN_ID) {
-            "备份插件 ID 不匹配：${snapshot.pluginId}"
+        val decoded = json.decodeFromString<PluginDataSnapshot>(raw)
+        require(decoded.pluginId == TravelPlugin.PLUGIN_ID) {
+            "备份插件 ID 不匹配：${decoded.pluginId}"
         }
-        require(snapshot.dataSchemaVersion == DATA_SCHEMA_VERSION) {
-            "备份数据版本不兼容：v${snapshot.dataSchemaVersion}"
+        require(decoded.dataSchemaVersion in 1..DATA_SCHEMA_VERSION) {
+            "备份数据版本不兼容：v${decoded.dataSchemaVersion}"
         }
+        val snapshot = migrateSnapshot(decoded)
 
         var recordCount = 0
         snapshot.collections.forEach { collection ->
@@ -222,6 +223,34 @@ class TravelApkStorage(context: Context) : PluginStorage {
             database.endTransaction()
         }
         return recordCount
+    }
+
+    /** 旧版快照（v1/v2）先按插件既有迁移规则转换到当前 schema，再写入数据库。 */
+    private fun migrateSnapshot(snapshot: PluginDataSnapshot): PluginDataSnapshot {
+        if (snapshot.dataSchemaVersion == DATA_SCHEMA_VERSION) return snapshot
+        val storage = SnapshotStorage()
+        snapshot.collections.forEach { collection ->
+            collection.records.forEach { record ->
+                storage.insert(collection.collection, record.payload, record.id)
+            }
+        }
+        TravelPlugin.migration.migrate(
+            storage,
+            snapshot.dataSchemaVersion,
+            DATA_SCHEMA_VERSION,
+        )
+        return PluginDataSnapshot(
+            pluginId = snapshot.pluginId,
+            dataSchemaVersion = DATA_SCHEMA_VERSION,
+            collections = storage.collections().map { collection ->
+                PluginSnapshotCollection(
+                    collection = collection,
+                    records = storage.records(collection).map { record ->
+                        PluginSnapshotRecord(id = record.id, payload = record.payload)
+                    },
+                )
+            },
+        )
     }
 
     private fun requireCollection(collection: String) {
@@ -302,4 +331,44 @@ class TravelApkStorage(context: Context) : PluginStorage {
             "^[a-zA-Z0-9_-]{1,${PluginStorageLimits.MAX_RECORD_ID_LENGTH}}$",
         )
     }
+}
+
+/** 导入迁移期间使用的内存存储，避免在事务里做多轮读写。 */
+private class SnapshotStorage : PluginStorage {
+    private val data = linkedMapOf<String, LinkedHashMap<String, PluginRecord>>()
+
+    override fun insert(collection: String, payload: String, id: String?): PluginRecord {
+        val recordId = id ?: UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val record = PluginRecord(collection, recordId, payload, now, now)
+        data.getOrPut(collection) { linkedMapOf() }[recordId] = record
+        return record
+    }
+
+    override fun update(collection: String, id: String, payload: String): Boolean {
+        val records = data[collection] ?: return false
+        val existing = records[id] ?: return false
+        records[id] = existing.copy(payload = payload, updatedAt = existing.updatedAt + 1)
+        return true
+    }
+
+    override fun delete(collection: String, id: String): Boolean =
+        data[collection]?.remove(id) != null
+
+    override fun get(collection: String, id: String): PluginRecord? =
+        data[collection]?.get(id)
+
+    override fun list(collection: String, limit: Int, offset: Int): List<PluginRecord> =
+        data[collection]?.values?.drop(offset)?.take(limit).orEmpty()
+
+    override fun count(collection: String): Int = data[collection]?.size ?: 0
+
+    override fun collections(): List<String> = data.keys.sorted()
+
+    override fun clear() {
+        data.clear()
+    }
+
+    fun records(collection: String): List<PluginRecord> =
+        data[collection]?.values?.toList().orEmpty()
 }
