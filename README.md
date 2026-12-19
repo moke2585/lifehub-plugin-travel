@@ -7,7 +7,7 @@
 | 插件 ID | `com.lifehub.plugin.travel` |
 | APK 包名 | `com.lifehub.plugin.travel` |
 | Provider authority | `com.lifehub.plugin.travel.provider` |
-| 版本 | 3.0.1（versionCode 2） |
+| 版本 | 3.1.0（versionCode 3） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 3 |
 | 页面 | 7 |
