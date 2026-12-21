@@ -50,10 +50,20 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             isDebuggable = false
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
+    }
+
+    androidResources {
+        // 地图资产 .tzc 与地区索引 .gz 已自行压缩，避免 APK 打包时重复压缩。
+        noCompress += listOf("tzc", "gz")
     }
 
     compileOptions {

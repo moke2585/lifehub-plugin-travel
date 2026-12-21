@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "pageId": "data_settings",
+  "title": "数据与更新",
+  "nodes": [
+    {
+      "type": "metrics",
+      "sourceId": "travel_data_version"
+    },
+    {
+      "type": "text",
+      "text": "内置行政区划数据带有版本号与更新时间。内置版本高于本地记录版本时，插件会自动按地区代码合并：保留已点亮状态、评分与评论内容，只同步新版本的区域名称与隶属关系。"
+    },
+    {
+      "type": "button",
+      "label": "检查数据更新",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.check_data_update"
+      }
+    },
+    {
+      "type": "button",
+      "label": "应用数据更新",
+      "emphasis": "secondary",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.apply_data_update"
+      }
+    },
+    {
+      "type": "section",
+      "title": "版本说明",
+      "children": [
+        {
+          "type": "recordList",
+          "sourceId": "travel_data_changes",
+          "emptyTitle": "暂无版本说明",
+          "emptyMessage": "内置行政区划数据已是最新版本。"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "分享足迹",
+      "children": [
+        {
+          "type": "text",
+          "text": "生成一张足迹总结海报，包含已点亮省市与区县数量、全国进度、五星地区数量和最近点亮的地区。"
+        },
+        {
+          "type": "button",
+          "label": "生成并分享足迹海报",
+          "emphasis": "secondary",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.travel.share_footprint"
+          }
+        }
+      ]
+    }
+  ]
+}

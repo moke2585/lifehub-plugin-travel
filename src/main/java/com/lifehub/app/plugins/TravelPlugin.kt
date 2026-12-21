@@ -77,7 +77,42 @@ internal data class TravelMapAsset(
 /** 离线地区索引：`[id, name, level, provinceId, provinceName, cityId, cityName]`。 */
 @Serializable
 internal data class TravelRegionIndex(
+    /** 行政区划数据版本；旧版索引没有该字段时按 [DEFAULT_REGION_DATA_VERSION] 处理。 */
+    val dataVersion: Int = 0,
+    val updatedAt: String = "",
+    val changes: List<String> = emptyList(),
     val regions: List<List<String>> = emptyList(),
+) {
+    val effectiveVersion: Int
+        get() = if (dataVersion > 0) dataVersion else DEFAULT_REGION_DATA_VERSION
+
+    companion object {
+        const val DEFAULT_REGION_DATA_VERSION: Int = 1
+    }
+}
+
+/** 本地记录的行政区划数据版本，保存在插件私有存储的 `travel_plugin_state` 集合。 */
+@Serializable
+internal data class RegionDataState(
+    val dataVersion: Int = 0,
+    val updatedAt: String = "",
+    val appliedAt: Long = 0L,
+    val regionCount: Int = 0,
+    val adjustedPlaces: Int = 0,
+    val adjustedReviews: Int = 0,
+)
+
+/** 一次数据版本合并的结果。 */
+internal data class RegionDataMergeResult(
+    val updated: Boolean,
+    val builtInVersion: Int,
+    val previousVersion: Int,
+    val adjustedPlaces: Int,
+    val adjustedReviews: Int,
+    val regionCount: Int,
+    val totalPlaces: Int,
+    val totalReviews: Int,
+    val addedRegions: Int,
 )
 
 /** 一个已点亮的地区；点亮与评分、评论完全独立。 */
@@ -115,6 +150,8 @@ internal data class TravelReview(
     val provinceId: String = "",
     val provinceName: String = "",
     val text: String = "",
+    /** 可选标签，用于评论搜索与筛选；旧数据没有该字段时为空列表。 */
+    val tags: List<String> = emptyList(),
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
 )
@@ -175,6 +212,8 @@ object TravelPlugin : PluginModule {
     const val SOURCE_RANK_PROVINCES: String = "travel_rank_provinces"
     const val SOURCE_RANK_CITIES: String = "travel_rank_cities"
     const val SOURCE_RANK_COUNTIES: String = "travel_rank_counties"
+    const val SOURCE_DATA_VERSION: String = "travel_data_version"
+    const val SOURCE_DATA_CHANGES: String = "travel_data_changes"
 
     const val PAGE_MAP: String = "map"
     const val PAGE_PROVINCE: String = "province"
@@ -183,6 +222,7 @@ object TravelPlugin : PluginModule {
     const val PAGE_REVIEWS: String = "reviews"
     const val PAGE_RANKING: String = "ranking"
     const val PAGE_SEARCH_REGION: String = "region_search"
+    const val PAGE_DATA_SETTINGS: String = "data_settings"
 
     const val ACTION_SET_RATING: String = "$PLUGIN_ID.set_rating"
     const val ACTION_ADD_COMMENT: String = "$PLUGIN_ID.add_comment"
@@ -191,10 +231,17 @@ object TravelPlugin : PluginModule {
     const val ACTION_UNLIGHT: String = "$PLUGIN_ID.unlight"
     const val ACTION_SEARCH_REGIONS: String = "$PLUGIN_ID.search_regions"
     const val ACTION_EXPORT_MAP: String = "$PLUGIN_ID.export_map"
+    const val ACTION_FILTER_REVIEWS: String = "$PLUGIN_ID.filter_reviews"
+    const val ACTION_LOAD_MORE_REVIEWS: String = "$PLUGIN_ID.load_more_reviews"
+    const val ACTION_CHECK_DATA_UPDATE: String = "$PLUGIN_ID.check_data_update"
+    const val ACTION_APPLY_DATA_UPDATE: String = "$PLUGIN_ID.apply_data_update"
+    const val ACTION_SHARE_FOOTPRINT: String = "$PLUGIN_ID.share_footprint"
 
     private const val PLACES_COLLECTION = "travel_places"
     private const val RATINGS_COLLECTION = "travel_ratings"
     private const val REVIEWS_COLLECTION = "travel_reviews"
+    private const val STATE_COLLECTION = "travel_plugin_state"
+    private const val STATE_REGION_DATA_ID = "region_data_version"
     private const val MAX_COMMENT_LENGTH = 1_000
     private const val MAX_NAME_LENGTH = 80
     private const val MAX_RANK_ITEMS = 20
@@ -203,6 +250,10 @@ object TravelPlugin : PluginModule {
     private const val CHINA_MAP_ASSET = "data/china.json"
     private const val REGION_INDEX_ASSET = "data/regions.json"
     private const val MAX_SEARCH_RESULTS = 50
+    private const val DEFAULT_REVIEW_PAGE_SIZE = 20
+    private const val MAX_REVIEW_PAGE_SIZE = 50
+    private const val MAX_REVIEW_TAGS = 10
+    private val reviewTagSeparator = Regex("[,，;；\\s]+")
 
     private val levelPattern = Regex("^[a-z]{3,12}$")
     private val adcodePattern = Regex("^\\d{6}$")
@@ -212,7 +263,12 @@ object TravelPlugin : PluginModule {
         encodeDefaults = true
     }
     private val dateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
+    private val dateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm", Locale.CHINA)
     private val assetCache = java.util.concurrent.ConcurrentHashMap<String, TravelMapAsset>()
+
+    @Volatile
+    private var regionIndexCache: Pair<String, TravelRegionIndex>? = null
+    private val regionIndexLock = Any()
 
     private val confirmDeleteComment = PluginConfirmDialog(
         title = "删除评论",
@@ -292,6 +348,11 @@ object TravelPlugin : PluginModule {
         ACTION_UNLIGHT to PluginActionHandler { context -> unlight(context) },
         ACTION_SEARCH_REGIONS to PluginActionHandler { context -> openRegionSearch(context) },
         ACTION_EXPORT_MAP to PluginActionHandler { context -> exportChinaMap(context) },
+        ACTION_FILTER_REVIEWS to PluginActionHandler { refreshReviews() },
+        ACTION_LOAD_MORE_REVIEWS to PluginActionHandler { loadMoreReviews() },
+        ACTION_CHECK_DATA_UPDATE to PluginActionHandler { context -> checkDataUpdate(context) },
+        ACTION_APPLY_DATA_UPDATE to PluginActionHandler { context -> applyDataUpdate(context) },
+        ACTION_SHARE_FOOTPRINT to PluginActionHandler { context -> exportFootprintPoster(context) },
     )
 
     override val dataHandlers: Map<String, PluginPageDataHandler> = mapOf(
@@ -333,6 +394,12 @@ object TravelPlugin : PluginModule {
         },
         dataSourceKey(PLUGIN_ID, SOURCE_RANK_COUNTIES) to PluginPageDataHandler { context ->
             loadRankCounties(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_DATA_VERSION) to PluginPageDataHandler { context ->
+            loadDataVersion(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_DATA_CHANGES) to PluginPageDataHandler { context ->
+            loadDataChanges(context)
         },
     )
 
@@ -398,6 +465,7 @@ object TravelPlugin : PluginModule {
             provinceId = params["provinceId"]?.trim().orEmpty(),
             provinceName = params["provinceName"]?.trim().orEmpty(),
             text = text,
+            tags = parseReviewTags(params["tags"]),
             createdAt = now,
             updatedAt = now,
         )
@@ -519,6 +587,269 @@ object TravelPlugin : PluginModule {
         }.getOrElse { error ->
             PluginActionResult.Failure("导出失败：${error.message ?: "未知错误"}")
         }
+    }
+
+    private fun refreshReviews(): PluginActionResult = PluginActionResult.Refresh()
+
+    private fun loadMoreReviews(): PluginActionResult = PluginActionResult.Refresh(
+        sourceIds = listOf(SOURCE_REVIEWS),
+        append = true,
+    )
+
+    private fun exportFootprintPoster(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        return runCatching {
+            val png = buildFootprintPng(storage, context.assetReader)
+            val fileDate = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+            PluginActionResult.ExportImage(
+                fileName = "旅迹-足迹海报-$fileDate.png",
+                pngBytes = png,
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("生成足迹海报失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    /**
+     * 生成足迹总结 PNG。APK provider 用它写缓存并通过分享面板分享；
+     * 没有 Android 分享环境时，action 仍可通过 ExportImage 交由宿主保存到相册。
+     */
+    fun buildFootprintPng(
+        storage: PluginStorage,
+        assetReader: ((String) -> String?)?,
+        today: LocalDate = LocalDate.now(),
+    ): ByteArray {
+        val snapshot = readSnapshot(storage)
+        val index = assetReader?.invoke(REGION_INDEX_ASSET)?.let { parseRegionIndex(it) }
+        val totalProvinces = index?.regions?.count { it.getOrNull(2) == "p" } ?: 0
+        val totalCities = index?.regions?.count { it.getOrNull(2) == "c" } ?: 0
+        val totalCounties = index?.regions?.count { it.getOrNull(2) == "d" } ?: 0
+        val litLeaves = snapshot.litPlaces.filter { it.level != "province" && it.level != "city" }
+        val litProvinceIds = snapshot.litPlaces.mapNotNull { place ->
+            when {
+                place.provinceId.isNotBlank() -> place.provinceId
+                place.level == "province" -> place.id
+                else -> null
+            }
+        }.toSet()
+        val litCityIds = snapshot.litPlaces.mapNotNull { place ->
+            when {
+                place.cityId.isNotBlank() -> place.cityId
+                place.level == "city" -> place.id
+                else -> null
+            }
+        }.toSet()
+        val litCountyCount = litLeaves.map { it.id }.distinct().size
+        val progress = if (totalCounties > 0) {
+            litCountyCount.toFloat() / totalCounties
+        } else {
+            0f
+        }
+        val recent = snapshot.litPlaces.maxWithOrNull(
+            compareBy<TravelPlace> { it.visitedAt }.thenBy { it.updatedAt },
+        )
+        return FootprintPoster.render(
+            FootprintStats(
+                litProvinceCount = litProvinceIds.size,
+                litCityCount = litCityIds.size,
+                litCountyCount = litCountyCount,
+                totalProvinceCount = totalProvinces,
+                totalCityCount = totalCities,
+                totalCountyCount = totalCounties,
+                progressRatio = progress,
+                fiveStarCount = snapshot.ratings.values.count { it == 5 },
+                reviewCount = snapshot.reviews.size,
+                recentRegion = recent?.name.orEmpty(),
+                generatedDate = today.format(dateFormatter),
+            ),
+        )
+    }
+
+    // ---------- region data version ----------
+
+    /**
+     * 若内置行政区划数据版本高于本地记录版本，自动按地区 code 对齐并合并：
+     * 保留点亮状态、评分与评论内容，只同步新版本中的区域名称与隶属关系，并更新本地版本。
+     * 重复调用（版本相同或更低）为无操作，保证幂等。
+     */
+    internal fun ensureRegionDataUpToDate(
+        storage: PluginStorage,
+        index: TravelRegionIndex,
+        now: Long = System.currentTimeMillis(),
+    ): RegionDataMergeResult {
+        val builtInVersion = index.effectiveVersion
+        val state = readRegionDataState(storage)
+        val previousVersion = state?.dataVersion ?: 0
+        val regionCount = index.regions.size
+        if (builtInVersion <= previousVersion) {
+            return RegionDataMergeResult(
+                updated = false,
+                builtInVersion = builtInVersion,
+                previousVersion = previousVersion,
+                adjustedPlaces = 0,
+                adjustedReviews = 0,
+                regionCount = regionCount,
+                totalPlaces = storage.count(PLACES_COLLECTION),
+                totalReviews = storage.count(REVIEWS_COLLECTION),
+                addedRegions = 0,
+            )
+        }
+
+        val byCode = index.regions
+            .asSequence()
+            .filter { it.size >= 7 }
+            .associateBy({ it[0] }, { it })
+        var adjustedPlaces = 0
+        var adjustedReviews = 0
+        var totalPlaces = 0
+        var totalReviews = 0
+        storage.transaction {
+            storage.readAllRecords(PLACES_COLLECTION).forEach { record ->
+                val place = runCatching { json.decodeFromString<TravelPlace>(record.payload) }
+                    .getOrNull() ?: return@forEach
+                totalPlaces += 1
+                val entry = byCode[place.id] ?: return@forEach
+                val aligned = place.alignedWith(entry)
+                if (aligned != place) {
+                    storage.update(PLACES_COLLECTION, record.id, json.encodeToString(aligned))
+                    adjustedPlaces += 1
+                }
+            }
+            storage.readAllRecords(REVIEWS_COLLECTION).forEach { record ->
+                val review = runCatching { json.decodeFromString<TravelReview>(record.payload) }
+                    .getOrNull() ?: return@forEach
+                totalReviews += 1
+                val entry = byCode[review.regionId] ?: return@forEach
+                val aligned = review.alignedWith(entry)
+                if (aligned != review) {
+                    storage.update(REVIEWS_COLLECTION, record.id, json.encodeToString(aligned))
+                    adjustedReviews += 1
+                }
+            }
+            val newState = RegionDataState(
+                dataVersion = builtInVersion,
+                updatedAt = index.updatedAt,
+                appliedAt = now,
+                regionCount = regionCount,
+                adjustedPlaces = adjustedPlaces,
+                adjustedReviews = adjustedReviews,
+            )
+            val payload = json.encodeToString(newState)
+            if (storage.get(STATE_COLLECTION, STATE_REGION_DATA_ID) != null) {
+                storage.update(STATE_COLLECTION, STATE_REGION_DATA_ID, payload)
+            } else {
+                storage.insert(STATE_COLLECTION, payload, STATE_REGION_DATA_ID)
+            }
+        }
+        val addedRegions = state?.regionCount?.let { old ->
+            if (old > 0) (regionCount - old).coerceAtLeast(0) else 0
+        } ?: 0
+        return RegionDataMergeResult(
+            updated = true,
+            builtInVersion = builtInVersion,
+            previousVersion = previousVersion,
+            adjustedPlaces = adjustedPlaces,
+            adjustedReviews = adjustedReviews,
+            regionCount = regionCount,
+            totalPlaces = totalPlaces,
+            totalReviews = totalReviews,
+            addedRegions = addedRegions,
+        )
+    }
+
+    /** 供 APK provider 在启动时自动执行数据版本合并；返回是否发生了合并。 */
+    fun syncRegionData(
+        storage: PluginStorage,
+        assetReader: ((String) -> String?)?,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val index = loadRegionIndex(assetReader) ?: return false
+        return ensureRegionDataUpToDate(storage, index, now).updated
+    }
+
+    private fun checkDataUpdate(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val index = loadRegionIndex(context.assetReader)
+            ?: return PluginActionResult.Failure("内置行政区划数据不可用")
+        val localVersion = readRegionDataState(storage)?.dataVersion ?: 0
+        val builtInVersion = index.effectiveVersion
+        return if (builtInVersion > localVersion) {
+            PluginActionResult.ShowMessage(
+                "发现新数据版本 v$builtInVersion（本地 v$localVersion，${index.updatedAt}），" +
+                    "请点击“应用数据更新”合入。",
+            )
+        } else {
+            PluginActionResult.ShowMessage(
+                "当前已是最新数据版本 v$builtInVersion（${index.updatedAt.ifBlank { "未知时间" }}），" +
+                    "共收录 ${index.regions.size} 个地区。",
+            )
+        }
+    }
+
+    private fun applyDataUpdate(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val index = loadRegionIndex(context.assetReader)
+            ?: return PluginActionResult.Failure("内置行政区划数据不可用")
+        return runCatching {
+            val result = ensureRegionDataUpToDate(storage, index)
+            val message = if (result.updated) {
+                "已应用数据版本 v${result.builtInVersion}，对齐点亮 ${result.adjustedPlaces} 条、" +
+                    "评论 ${result.adjustedReviews} 条"
+            } else {
+                "当前已是最新数据版本 v${result.builtInVersion}"
+            }
+            PluginActionResult.Refresh(message)
+        }.getOrElse { error ->
+            PluginActionResult.Failure("应用数据更新失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun parseRegionIndex(raw: String): TravelRegionIndex? {
+        regionIndexCache?.takeIf { it.first == raw }?.let { return it.second }
+        val decoded = runCatching { json.decodeFromString<TravelRegionIndex>(raw) }.getOrNull()
+            ?: return null
+        synchronized(regionIndexLock) {
+            regionIndexCache = raw to decoded
+        }
+        return decoded
+    }
+
+    private fun loadRegionIndex(assetReader: ((String) -> String?)?): TravelRegionIndex? {
+        val raw = assetReader?.invoke(REGION_INDEX_ASSET) ?: return null
+        return parseRegionIndex(raw)
+    }
+
+    private fun readRegionDataState(storage: PluginStorage): RegionDataState? =
+        storage.get(STATE_COLLECTION, STATE_REGION_DATA_ID)?.let { record ->
+            runCatching { json.decodeFromString<RegionDataState>(record.payload) }.getOrNull()
+        }
+
+    private fun TravelPlace.alignedWith(entry: List<String>): TravelPlace = copy(
+        name = entry.getOrNull(1).orEmpty().ifBlank { name },
+        level = entry.levelFromIndex().ifBlank { level },
+        provinceId = entry.getOrNull(3).orEmpty().ifBlank { provinceId },
+        provinceName = entry.getOrNull(4).orEmpty().ifBlank { provinceName },
+        cityId = entry.getOrNull(5).orEmpty().ifBlank { cityId },
+        cityName = entry.getOrNull(6).orEmpty().ifBlank { cityName },
+    )
+
+    private fun TravelReview.alignedWith(entry: List<String>): TravelReview = copy(
+        regionName = entry.getOrNull(1).orEmpty().ifBlank { regionName },
+        level = entry.levelFromIndex().ifBlank { level },
+        provinceId = entry.getOrNull(3).orEmpty().ifBlank { provinceId },
+        provinceName = entry.getOrNull(4).orEmpty().ifBlank { provinceName },
+        cityId = entry.getOrNull(5).orEmpty().ifBlank { cityId },
+        cityName = entry.getOrNull(6).orEmpty().ifBlank { cityName },
+    )
+
+    private fun List<String>.levelFromIndex(): String = when (getOrNull(2)) {
+        "p" -> "province"
+        "c" -> "city"
+        "d" -> "county"
+        else -> ""
     }
 
     // ---------- data sources ----------
@@ -786,17 +1117,81 @@ object TravelPlugin : PluginModule {
     private fun loadComments(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
             ?: return errorResult("插件未获得私有存储授权")
+        val params = context.request.params
         val snapshot = readSnapshot(storage)
-        val items = snapshot.reviews
-            .sortedByDescending { it.createdAt }
-            .take(PluginDataLimits.MAX_ITEMS)
+        val filtered = filterReviews(snapshot.reviews, snapshot.ratings, params)
+        val pageSize = (params["limit"]?.toIntOrNull() ?: DEFAULT_REVIEW_PAGE_SIZE)
+            .coerceIn(1, MAX_REVIEW_PAGE_SIZE)
+        val offset = (context.request.offset.takeIf { it > 0 }
+            ?: params["offset"]?.toIntOrNull()
+            ?: 0).coerceAtLeast(0)
+        val items = filtered
+            .drop(offset)
+            .take(pageSize)
             .map { it.toCommentItem(snapshot.ratings, compact = false) }
+        val filtering = !params["query"].isNullOrBlank() ||
+            !params["province"].isNullOrBlank() ||
+            params["rating"].orEmpty().let { it.isNotBlank() && it != "all" }
         return PluginDataResult(
             items = items,
-            emptyTitle = "还没有旅行评论",
-            emptyMessage = "打开地图，点亮去过的省市与区县，写下第一条评论。",
+            periodLabel = if (filtered.isNotEmpty()) "共 ${filtered.size} 条评论" else "",
+            emptyTitle = if (filtering) "没有符合条件的评论" else "还没有旅行评论",
+            emptyMessage = if (filtering) {
+                "换个关键词、星级或省份试试。"
+            } else {
+                "打开地图，点亮去过的省市与区县，写下第一条评论。"
+            },
         )
     }
+
+    private fun filterReviews(
+        reviews: List<TravelReview>,
+        ratings: Map<String, Int>,
+        params: Map<String, String>,
+    ): List<TravelReview> {
+        val query = params["query"].orEmpty().trim()
+        val province = params["province"].orEmpty().trim()
+        val ratingFilter = params["rating"].orEmpty().trim().lowercase(Locale.US).ifBlank { "all" }
+        return reviews
+            .asSequence()
+            .filter { review ->
+                query.isBlank() ||
+                    review.text.contains(query, ignoreCase = true) ||
+                    review.regionName.contains(query, ignoreCase = true) ||
+                    review.cityName.contains(query, ignoreCase = true) ||
+                    review.provinceName.contains(query, ignoreCase = true) ||
+                    review.tags.any { it.contains(query, ignoreCase = true) }
+            }
+            .filter { review ->
+                province.isBlank() ||
+                    review.provinceName.contains(province, ignoreCase = true) ||
+                    review.provinceId.equals(province, ignoreCase = true)
+            }
+            .filter { review ->
+                val star = ratings[review.regionId]
+                when (ratingFilter) {
+                    "", "all" -> true
+                    "5" -> star == 5
+                    "4" -> star == 4
+                    "low", "le3", "3-" -> star != null && star <= 3
+                    "3" -> star == 3
+                    else -> ratingFilter.toIntOrNull()?.let { star == it } ?: true
+                }
+            }
+            .sortedWith(
+                compareByDescending<TravelReview> { it.createdAt }
+                    .thenByDescending { it.id },
+            )
+            .toList()
+    }
+
+    private fun parseReviewTags(raw: String?): List<String> =
+        raw.orEmpty()
+            .split(reviewTagSeparator)
+            .map { it.trim().trimStart('#').take(20) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(MAX_REVIEW_TAGS)
 
     private fun searchComments(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
@@ -815,7 +1210,8 @@ object TravelPlugin : PluginModule {
                 review.regionName.contains(query, ignoreCase = true) ||
                     review.cityName.contains(query, ignoreCase = true) ||
                     review.provinceName.contains(query, ignoreCase = true) ||
-                    review.text.contains(query, ignoreCase = true)
+                    review.text.contains(query, ignoreCase = true) ||
+                    review.tags.any { it.contains(query, ignoreCase = true) }
             }
             .sortedByDescending { it.createdAt }
             .take(limit)
@@ -841,8 +1237,9 @@ object TravelPlugin : PluginModule {
         }
         val raw = context.assetReader?.invoke(REGION_INDEX_ASSET)
             ?: return errorResult("地区索引不可用")
-        val index = runCatching { json.decodeFromString<TravelRegionIndex>(raw) }
-            .getOrElse { return errorResult("地区索引解析失败") }
+        val index = parseRegionIndex(raw)
+            ?: return errorResult("地区索引解析失败")
+        ensureRegionDataUpToDate(storage, index)
         val snapshot = readSnapshot(storage)
         val items = index.regions
             .asSequence()
@@ -1059,6 +1456,87 @@ object TravelPlugin : PluginModule {
             emptyTitle = "还没有评分的区县",
             emptyMessage = "点亮区县并提交星级评分后，会出现在这里。",
         )
+    }
+
+    private fun loadDataVersion(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage
+            ?: return errorResult("插件未获得私有存储授权")
+        val index = loadRegionIndex(context.assetReader)
+            ?: return errorResult("内置行政区划数据不可用")
+        val merged = ensureRegionDataUpToDate(storage, index)
+        val state = readRegionDataState(storage)
+        val builtInVersion = index.effectiveVersion
+        val localVersion = state?.dataVersion ?: 0
+        val status = when {
+            builtInVersion > localVersion ->
+                "发现新数据版本 v$builtInVersion，可点击“应用数据更新”合入"
+            state == null -> "尚未记录本地数据版本"
+            localVersion > builtInVersion ->
+                "本地数据版本 v$localVersion 高于内置 v$builtInVersion"
+            else -> "本地数据已是最新版本 v$localVersion"
+        }
+        val alignedCount = merged.adjustedPlaces + merged.adjustedReviews
+        return PluginDataResult(
+            metrics = listOf(
+                PluginMetric(label = "内置数据版本", value = "v$builtInVersion"),
+                PluginMetric(label = "本地已应用版本", value = if (localVersion > 0) "v$localVersion" else "未应用"),
+                PluginMetric(label = "数据更新时间", value = index.updatedAt.ifBlank { "未知" }),
+                PluginMetric(label = "收录地区", value = index.regions.size.toString()),
+            ),
+            periodLabel = if (merged.updated && alignedCount > 0) {
+                "$status · 本次对齐 $alignedCount 条记录"
+            } else {
+                status
+            },
+        )
+    }
+
+    private fun loadDataChanges(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage
+            ?: return errorResult("插件未获得私有存储授权")
+        val index = loadRegionIndex(context.assetReader)
+            ?: return errorResult("内置行政区划数据不可用")
+        ensureRegionDataUpToDate(storage, index)
+        val state = readRegionDataState(storage)
+        val version = index.effectiveVersion
+        val updatedAt = index.updatedAt.ifBlank { "未知时间" }
+        val items = buildList {
+            index.changes.forEachIndexed { position, change ->
+                add(
+                    PluginDataItem(
+                        id = "data-change-${position + 1}",
+                        title = change,
+                        subtitle = "数据版本 v$version · $updatedAt",
+                        leadingText = "更新",
+                        titleMaxLines = 3,
+                    ),
+                )
+            }
+            state?.let { applied ->
+                add(
+                    PluginDataItem(
+                        id = "data-applied",
+                        title = "本地已应用数据版本 v${applied.dataVersion}",
+                        subtitle = "应用时间 ${formatDateTime(applied.appliedAt)} · " +
+                            "对齐点亮 ${applied.adjustedPlaces} 条、评论 ${applied.adjustedReviews} 条",
+                        leadingText = "本地",
+                        titleMaxLines = 2,
+                    ),
+                )
+            }
+        }
+        return PluginDataResult(
+            items = items,
+            emptyTitle = "暂无版本说明",
+            emptyMessage = "内置行政区划数据已是最新版本。",
+        )
+    }
+
+    private fun formatDateTime(millis: Long): String {
+        if (millis <= 0L) return "未知"
+        return Instant.ofEpochMilli(millis)
+            .atZone(ZoneId.systemDefault())
+            .format(dateTimeFormatter)
     }
 
     private fun TravelSnapshot.provinceRankEntries(): List<TravelRankEntry> =

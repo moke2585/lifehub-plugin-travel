@@ -9,9 +9,10 @@ LifeHub 第一方旅行足迹插件，以独立 headless APK 分发。宿主渲�
 - 插件 ID / APK 包名：`com.lifehub.plugin.travel`
 - Provider authority：`com.lifehub.plugin.travel.provider`
 - 版本 3.1.1（versionCode 4），数据 schema 3
-- 页面 7，action 7，data handler 13
+- 页面 8（含 `data_settings` 数据与更新），action 7，data handler 13
 - 能力：`ui.action`、`storage.private`
 - APK 协议 v2（大响应分片，单次传输上限 32 MiB）
+- 足迹海报分享经宿主设备服务 `shareFile`（插件不能直接 `startActivity` 拉起分享面板）
 
 ## 模块与关键文件
 
@@ -20,8 +21,8 @@ LifeHub 第一方旅行足迹插件，以独立 headless APK 分发。宿主渲�
 | `build.gradle.kts` | `:plugins:travel` 共享库 |
 | `src/main/java/com/lifehub/app/plugins/TravelPlugin.kt` | 模块入口、action/data、地图构建、PNG 导出 |
 | `src/main/assets/plugins/com.lifehub.plugin.travel/manifest.json` | manifest、页面、小组件、搜索 |
-| `src/main/assets/plugins/com.lifehub.plugin.travel/pages/*.json` | 7 个页面 |
-| `src/main/assets/plugins/com.lifehub.plugin.travel/data/` | 414 个地图资产，约 8.44 MB |
+| `src/main/assets/plugins/com.lifehub.plugin.travel/pages/*.json` | 8 个页面 |
+| `src/main/assets/plugins/com.lifehub.plugin.travel/data/` | 406 个压缩地图/索引资产（`*.tzc`、`regions.json.gz`），约 1.15 MB |
 | `src/test/java/com/lifehub/app/plugins/TravelPluginTest.kt` | 12 项单元测试 |
 | `apk/build.gradle.kts` | `:plugins:travel-apk` application |
 | `apk/src/main/java/com/lifehub/plugin/travel/apk/TravelApkProvider.kt` | provider + 分片 |

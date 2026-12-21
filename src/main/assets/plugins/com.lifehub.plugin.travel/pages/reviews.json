@@ -1,11 +1,77 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "reviews",
   "title": "我的评论",
+  "topBarActions": [
+    {
+      "icon": "settings",
+      "contentDescription": "数据与更新",
+      "action": {
+        "type": "navigate",
+        "pageId": "data_settings"
+      }
+    }
+  ],
   "nodes": [
     {
       "type": "text",
-      "text": "按时间倒序收纳所有地区的评论；地区评分独立显示在地图、地区详情和每条评论下方。"
+      "text": "按时间倒序收纳所有地区的评论；可以按关键词、评分星级或省份筛选，每次加载 20 条，底部可继续加载更多。"
+    },
+    {
+      "type": "input",
+      "id": "query",
+      "label": "搜索评论",
+      "placeholder": "搜索评论内容、地区名或标签，例如 西湖、美食",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.filter_reviews"
+      }
+    },
+    {
+      "type": "segmented",
+      "id": "rating",
+      "label": "评分星级",
+      "defaultValue": "all",
+      "options": [
+        {
+          "label": "全部",
+          "value": "all"
+        },
+        {
+          "label": "5 星",
+          "value": "5"
+        },
+        {
+          "label": "4 星",
+          "value": "4"
+        },
+        {
+          "label": "3 星及以下",
+          "value": "low"
+        }
+      ],
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.filter_reviews"
+      }
+    },
+    {
+      "type": "input",
+      "id": "province",
+      "label": "省份筛选",
+      "placeholder": "输入省份名称或代码，例如 浙江、330000（留空为全部）",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.filter_reviews"
+      }
+    },
+    {
+      "type": "button",
+      "label": "应用筛选",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.filter_reviews"
+      }
     },
     {
       "type": "recordList",
@@ -16,7 +82,12 @@
       "emptyAction": {
         "type": "navigate",
         "pageId": "map"
-      }
+      },
+      "loadMoreAction": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.load_more_reviews"
+      },
+      "loadMoreLabel": "加载更多评论"
     }
   ]
 }

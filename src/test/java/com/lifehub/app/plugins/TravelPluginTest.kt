@@ -1,6 +1,7 @@
 package com.lifehub.app.plugins
 
 import com.lifehub.app.plugin.runtime.dataSourceKey
+import com.lifehub.app.plugin.runtime.readAllRecords
 
 import com.lifehub.app.plugins.testing.FakePluginStorage
 import com.lifehub.pluginapi.PluginAction
@@ -111,6 +112,7 @@ class TravelPluginTest {
             ["330000","浙江省","p","330000","浙江省","",""],
             ["330100","杭州市","c","330000","浙江省","330100","杭州市"],
             ["330102","上城区","d","330000","浙江省","330100","杭州市"],
+            ["330106","西湖区","d","330000","浙江省","330100","杭州市"],
             ["360000","江西省","p","360000","江西省","",""],
             ["360700","赣州市","c","360000","江西省","360700","赣州市"],
             ["360733","会昌县","d","360000","江西省","360700","赣州市"]
@@ -118,14 +120,18 @@ class TravelPluginTest {
         }
     """.trimIndent()
 
+    private var regionIndexAsset: String = regionIndex
+
     private val assets = mapOf(
         "data/china.json" to chinaMap,
         "data/provinces/330000.json" to provinceMap,
         "data/cities/330100.json" to hangzhouMap,
         "data/cities/330200.json" to ningboMap,
         "data/cities/441900.json" to dongguanMap,
-        "data/regions.json" to regionIndex,
     )
+
+    private fun assetFor(path: String): String? =
+        if (path == "data/regions.json") regionIndexAsset else assets[path]
 
     @Test
     fun ratingCommentAndLightAreIndependent() {
@@ -421,6 +427,284 @@ class TravelPluginTest {
         assertEquals("会昌", nav.params["query"])
     }
 
+    @Test
+    fun reviewSearchFilterAndPagination() {
+        light("330106", "西湖区", "330100", "杭州市")
+        setRating("330106", 5)
+        light("330102", "上城区", "330100", "杭州市")
+        setRating("330102", 4)
+        light("360733", "会昌县", "360700", "赣州市")
+        setRating("360733", 2)
+        addCommentWithParams(
+            "330106", "西湖区", "330100", "杭州市", "330000", "浙江省",
+            "沿着湖边散步，适合慢走", "美食,亲子",
+        )
+        addCommentWithParams(
+            "330102", "上城区", "330100", "杭州市", "330000", "浙江省",
+            "老街小吃很多", "美食",
+        )
+        addCommentWithParams(
+            "360733", "会昌县", "360700", "赣州市", "360000", "江西省",
+            "丹霞风景很好", "自然",
+        )
+
+        assertEquals(3, load(TravelPlugin.SOURCE_REVIEWS).items.size)
+        assertEquals(3, load(TravelPlugin.SOURCE_REVIEWS, mapOf("rating" to "all")).items.size)
+
+        val byContent = load(TravelPlugin.SOURCE_REVIEWS, mapOf("query" to "湖边"))
+        assertEquals(1, byContent.items.size)
+        assertTrue(byContent.items.single().title.contains("西湖区"))
+        val byTag = load(TravelPlugin.SOURCE_REVIEWS, mapOf("query" to "美食"))
+        assertEquals(2, byTag.items.size)
+        assertTrue(
+            storage.readAllRecords("travel_reviews")
+                .any { it.payload.contains("\"tags\":[\"美食\",\"亲子\"]") },
+        )
+
+        assertEquals(1, load(TravelPlugin.SOURCE_REVIEWS, mapOf("rating" to "5")).items.size)
+        assertEquals(1, load(TravelPlugin.SOURCE_REVIEWS, mapOf("rating" to "4")).items.size)
+        val low = load(TravelPlugin.SOURCE_REVIEWS, mapOf("rating" to "low"))
+        assertEquals(1, low.items.size)
+        assertTrue(low.items.single().title.contains("会昌县"))
+
+        assertEquals(1, load(TravelPlugin.SOURCE_REVIEWS, mapOf("province" to "江西")).items.size)
+        assertEquals(2, load(TravelPlugin.SOURCE_REVIEWS, mapOf("province" to "330000")).items.size)
+
+        val combined = load(
+            TravelPlugin.SOURCE_REVIEWS,
+            mapOf("query" to "美食", "province" to "浙江", "rating" to "4"),
+        )
+        assertEquals(1, combined.items.size)
+        assertTrue(combined.items.single().title.contains("上城区"))
+
+        val page1 = load(TravelPlugin.SOURCE_REVIEWS, mapOf("limit" to "2"), offset = 0)
+        val page2 = load(TravelPlugin.SOURCE_REVIEWS, mapOf("limit" to "2"), offset = 2)
+        assertEquals(2, page1.items.size)
+        assertEquals(1, page2.items.size)
+        val ids1 = page1.items.map { it.id }.toSet()
+        assertTrue(page2.items.none { it.id in ids1 })
+        val filteredPage = load(
+            TravelPlugin.SOURCE_REVIEWS,
+            mapOf("query" to "美食", "limit" to "1"),
+            offset = 1,
+        )
+        assertEquals(1, filteredPage.items.size)
+
+        val refresh = action(TravelPlugin.ACTION_FILTER_REVIEWS, emptyMap())
+        assertTrue(refresh is PluginActionResult.Refresh)
+        val more = action(TravelPlugin.ACTION_LOAD_MORE_REVIEWS, emptyMap()) as PluginActionResult.Refresh
+        assertTrue(more.append)
+        assertEquals(listOf(TravelPlugin.SOURCE_REVIEWS), more.sourceIds)
+    }
+
+    @Test
+    fun regionDataUpdatePreservesUserDataAlignsByCodeAndIsIdempotent() {
+        light("330106", "西湖区", "330100", "杭州市")
+        setRating("330106", 5)
+        addCommentWithParams(
+            "330106", "西湖区", "330100", "杭州市", "330000", "浙江省",
+            "旧评论内容", "旧标签",
+        )
+        light("330102", "上城区", "330100", "杭州市")
+        setRating("330102", 4)
+        addCommentWithParams(
+            "330102", "上城区", "330100", "杭州市", "330000", "浙江省",
+            "老城评论", "",
+        )
+        storage.insert(
+            "travel_plugin_state",
+            json.encodeToString(
+                RegionDataState(
+                    dataVersion = 1,
+                    updatedAt = "2026-12-20",
+                    appliedAt = 10L,
+                    regionCount = 7,
+                ),
+            ),
+            "region_data_version",
+        )
+        regionIndexAsset = versionedIndex(
+            dataVersion = 2,
+            updatedAt = "2027-01-01",
+            changes = listOf("新增临平区", "上城区名称调整"),
+            extraRegions = ",\n            [\"330113\",\"临平区\",\"d\",\"330000\",\"浙江省\",\"330100\",\"杭州市\"]",
+            shangchengName = "上城区（新）",
+        )
+
+        // 搜索时自动触发版本合并，新增地区立即出现在索引结果中。
+        val searchNew = load(TravelPlugin.SOURCE_REGION_SEARCH, mapOf("query" to "临平"))
+        assertEquals(1, searchNew.items.size)
+        assertEquals("临平区", searchNew.items.single().title)
+        val searchUpdated = load(TravelPlugin.SOURCE_REGION_SEARCH, mapOf("query" to "上城"))
+        assertEquals("上城区（新）", searchUpdated.items.single().title)
+
+        val stateRecord = storage.get("travel_plugin_state", "region_data_version")
+        assertNotNull(stateRecord)
+        val state = json.decodeFromString<RegionDataState>(stateRecord!!.payload)
+        assertEquals(2, state.dataVersion)
+        assertEquals("2027-01-01", state.updatedAt)
+        assertEquals(8, state.regionCount)
+        assertTrue(state.appliedAt > 10L)
+
+        // 点亮、评分、评论内容保留；评论地区名按 code 对齐到新版本。
+        val place = json.decodeFromString<TravelPlace>(storage.get("travel_places", "330106")!!.payload)
+        assertTrue(place.lit)
+        assertEquals("西湖区", place.name)
+        assertEquals(
+            5,
+            json.decodeFromString<TravelRating>(storage.get("travel_ratings", "330106")!!.payload).rating,
+        )
+        val reviews = storage.readAllRecords("travel_reviews")
+            .map { json.decodeFromString<TravelReview>(it.payload) }
+        val comment106 = reviews.single { it.regionId == "330106" }
+        assertEquals("旧评论内容", comment106.text)
+        assertEquals(listOf("旧标签"), comment106.tags)
+        val comment102 = reviews.single { it.regionId == "330102" }
+        assertEquals("老城评论", comment102.text)
+        assertEquals("上城区（新）", comment102.regionName)
+        assertEquals("上城区（新）", placeName(storage, "330102"))
+
+        // 重复应用幂等：不再调整记录，也不改写应用时间。
+        val index = json.decodeFromString<TravelRegionIndex>(regionIndexAsset)
+        val again = TravelPlugin.ensureRegionDataUpToDate(storage, index, now = 999L)
+        assertFalse(again.updated)
+        assertEquals(0, again.adjustedPlaces)
+        assertEquals(0, again.adjustedReviews)
+        val stateAfter = json.decodeFromString<RegionDataState>(
+            storage.get("travel_plugin_state", "region_data_version")!!.payload,
+        )
+        assertEquals(state.appliedAt, stateAfter.appliedAt)
+        assertEquals(2, storage.count("travel_places"))
+        assertEquals(2, storage.count("travel_reviews"))
+        assertEquals(2, storage.count("travel_ratings"))
+    }
+
+    @Test
+    fun legacyDataWithoutRegionVersionDefaultsToFirstVersionAndAppliesOnce() {
+        light("330106", "西湖区", "330100", "杭州市")
+        setRating("330106", 4)
+        addCommentWithParams(
+            "330106", "西湖区", "330100", "杭州市", "330000", "浙江省",
+            "旧数据评论", "",
+        )
+        assertTrue(storage.get("travel_plugin_state", "region_data_version") == null)
+
+        // 旧索引没有 dataVersion 字段，按默认首版（1）处理并自动应用一次。
+        assertTrue(TravelPlugin.syncRegionData(storage, { path -> assetFor(path) }, now = 100L))
+        val state = json.decodeFromString<RegionDataState>(
+            storage.get("travel_plugin_state", "region_data_version")!!.payload,
+        )
+        assertEquals(1, state.dataVersion)
+        assertEquals(100L, state.appliedAt)
+        assertTrue(json.decodeFromString<TravelPlace>(storage.get("travel_places", "330106")!!.payload).lit)
+        assertEquals(
+            4,
+            json.decodeFromString<TravelRating>(storage.get("travel_ratings", "330106")!!.payload).rating,
+        )
+        assertEquals(1, storage.count("travel_reviews"))
+
+        assertFalse(TravelPlugin.syncRegionData(storage, { path -> assetFor(path) }, now = 200L))
+        val stateAgain = json.decodeFromString<RegionDataState>(
+            storage.get("travel_plugin_state", "region_data_version")!!.payload,
+        )
+        assertEquals(100L, stateAgain.appliedAt)
+    }
+
+    @Test
+    fun dataVersionActionsAndDataSourcesExposeVersionInfo() {
+        storage.insert(
+            "travel_plugin_state",
+            json.encodeToString(
+                RegionDataState(
+                    dataVersion = 1,
+                    updatedAt = "2026-12-20",
+                    appliedAt = 5L,
+                    regionCount = 7,
+                ),
+            ),
+            "region_data_version",
+        )
+        regionIndexAsset = versionedIndex(
+            dataVersion = 2,
+            updatedAt = "2027-01-01",
+            changes = listOf("新增临平区", "上城区名称调整"),
+        )
+
+        val check = action(TravelPlugin.ACTION_CHECK_DATA_UPDATE, emptyMap())
+        assertTrue(check is PluginActionResult.ShowMessage)
+        assertTrue((check as PluginActionResult.ShowMessage).message.contains("发现新数据版本 v2"))
+
+        val applied = action(TravelPlugin.ACTION_APPLY_DATA_UPDATE, emptyMap())
+        assertTrue(applied is PluginActionResult.Refresh)
+        assertTrue((applied as PluginActionResult.Refresh).message.orEmpty().contains("已应用数据版本 v2"))
+
+        val again = action(TravelPlugin.ACTION_APPLY_DATA_UPDATE, emptyMap())
+        assertTrue(again is PluginActionResult.Refresh)
+        assertTrue((again as PluginActionResult.Refresh).message.orEmpty().contains("最新数据版本 v2"))
+
+        val version = load(TravelPlugin.SOURCE_DATA_VERSION)
+        assertEquals(4, version.metrics.size)
+        assertEquals("v2", version.metrics.single { it.label == "内置数据版本" }.value)
+        assertEquals("v2", version.metrics.single { it.label == "本地已应用版本" }.value)
+        assertTrue(version.periodLabel.contains("最新"))
+        val changes = load(TravelPlugin.SOURCE_DATA_CHANGES)
+        assertTrue(changes.items.any { it.title == "新增临平区" })
+        assertTrue(changes.items.any { it.title.contains("本地已应用数据版本 v2") })
+    }
+
+    private fun placeName(storage: FakePluginStorage, regionId: String): String? =
+        storage.get("travel_places", regionId)?.let {
+            json.decodeFromString<TravelPlace>(it.payload).name
+        }
+
+    private fun versionedIndex(
+        dataVersion: Int,
+        updatedAt: String = "2027-01-01",
+        changes: List<String> = listOf("测试数据版本 $dataVersion"),
+        extraRegions: String = "",
+        shangchengName: String = "上城区",
+    ): String = """
+        {
+          "dataVersion": $dataVersion,
+          "updatedAt": "$updatedAt",
+          "changes": ${json.encodeToString(changes)},
+          "regions": [
+            ["330000","浙江省","p","330000","浙江省","",""],
+            ["330100","杭州市","c","330000","浙江省","330100","杭州市"],
+            ["330102","$shangchengName","d","330000","浙江省","330100","杭州市"],
+            ["330106","西湖区","d","330000","浙江省","330100","杭州市"],
+            ["360000","江西省","p","360000","江西省","",""],
+            ["360700","赣州市","c","360000","江西省","360700","赣州市"],
+            ["360733","会昌县","d","360000","江西省","360700","赣州市"]
+            $extraRegions
+          ]
+        }
+    """.trimIndent()
+
+    private fun addCommentWithParams(
+        regionId: String,
+        regionName: String,
+        cityId: String,
+        cityName: String,
+        provinceId: String,
+        provinceName: String,
+        text: String,
+        tags: String,
+    ): PluginActionResult = action(
+        actionId = TravelPlugin.ACTION_ADD_COMMENT,
+        params = buildMap {
+            put("regionId", regionId)
+            put("regionName", regionName)
+            put("level", "county")
+            put("cityId", cityId)
+            put("cityName", cityName)
+            put("provinceId", provinceId)
+            put("provinceName", provinceName)
+            put("comment", text)
+            put("tags", tags)
+        },
+    )
+
     private fun light(
         regionId: String,
         regionName: String,
@@ -484,7 +768,7 @@ class TravelPluginTest {
                     params = params,
                 ),
                 storage = storage,
-                assetReader = { path -> assets[path] },
+                assetReader = { path -> assetFor(path) },
             ),
         )
     }
@@ -517,6 +801,7 @@ class TravelPluginTest {
     private fun load(
         sourceId: String,
         params: Map<String, String> = emptyMap(),
+        offset: Int = 0,
     ): PluginDataResult {
         val handler = TravelPlugin.dataHandlers.getValue(
             dataSourceKey(TravelPlugin.PLUGIN_ID, sourceId),
@@ -528,9 +813,10 @@ class TravelPluginTest {
                     pageId = "test",
                     sourceId = sourceId,
                     params = params,
+                    offset = offset,
                 ),
                 storage = storage,
-                assetReader = { path -> assets[path] },
+                assetReader = { path -> assetFor(path) },
             ),
         )
     }

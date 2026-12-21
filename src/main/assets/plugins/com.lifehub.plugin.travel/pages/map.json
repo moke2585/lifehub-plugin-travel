@@ -26,6 +26,14 @@
         "type": "navigate",
         "pageId": "reviews"
       }
+    },
+    {
+      "icon": "settings",
+      "contentDescription": "数据与更新",
+      "action": {
+        "type": "navigate",
+        "pageId": "data_settings"
+      }
     }
   ],
   "nodes": [
@@ -53,8 +61,17 @@
       }
     },
     {
+      "type": "button",
+      "label": "分享足迹海报",
+      "emphasis": "secondary",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.travel.share_footprint"
+      }
+    },
+    {
       "type": "text",
-      "text": "点击省份进入省地图；拖动下方滑块可以缩放地图。右上角可以搜索地区、查看评分榜与所有评论。地图边界来自 DataV 与 OpenStreetMap。"
+      "text": "点击省份进入省地图；拖动下方滑块可以缩放地图。右上角可以搜索地区、查看评分榜、所有评论与数据更新。地图边界来自 DataV 与 OpenStreetMap。"
     }
   ]
 }

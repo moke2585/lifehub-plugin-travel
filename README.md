@@ -10,7 +10,7 @@
 | 版本 | 3.1.1（versionCode 4） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 3 |
-| 页面 | 7 |
+| 页面 | 8 |
 | 能力 | `ui.action`、`storage.private` |
 | APK 协议 | v2（大响应分片） |
 
@@ -21,11 +21,12 @@
 - 点亮：已点亮地区以深绿色填充；一级页只显示省名与省评分。
 - 地区评分：五星控件，同一地区只保留一个评分并可修改；未点亮也可以评分。
 - 评分聚合：市评分 = 下属已点亮且有评分的区县均分；省评分 = 下属已点亮且有评分的市均分。
-- 旅行评论：一个地区可有多条文字评论，可删除；不影响点亮与评分。
+- 旅行评论：一个地区可有多条文字评论，可删除；不影响点亮与评分；评论列表支持搜索、按地区/评分筛选与分页。
 - 评分榜：分省榜、市榜、县区榜，只收录已评分地区，并提示已点亮未评分数量。
 - 地区搜索：按名称直达省/市/区县，可直接点亮或进入评分、评论。
 - 地图缩放：双指缩放、拖动、倍率滑块与复位。
-- 导出：一级页导出 3288×2747 PNG，左下角标注导出日期，保存到系统相册。
+- 导出：一级页导出 3288×2747 PNG，左下角标注导出日期，保存到系统相册；足迹海报（1080×1440 PNG）写入缓存后经宿主 `shareFile` 设备服务调起系统分享面板，分享不可用时回退为保存到相册。
+- 数据与更新：展示内置行政区划数据版本、更新记录与已合并版本，新数据版本按地区编码合并并保留用户点亮/评分/评论。
 
 ## 页面
 
@@ -38,6 +39,7 @@
 | `reviews` | 我的评论 |
 | `ranking` | 评分榜 |
 | `region_search` | 搜索地区 |
+| `data_settings` | 数据与更新 |
 
 ## 数据与迁移
 
@@ -57,11 +59,13 @@
 
 ```text
 src/main/assets/plugins/com.lifehub.plugin.travel/data/
-├── china.json          # 全国省界/市界
-├── regions.json        # 地区搜索索引
-├── provinces/          # 省级地图
-└── cities/             # 城市/区县地图
+├── china.json.tzc      # 全国省界/市界（紧凑二进制，读取时解码为 JSON）
+├── regions.json.gz     # 地区搜索索引与数据版本（gzip）
+├── provinces/          # 省级地图（*.json.tzc）
+└── cities/             # 城市/区县地图（*.json.tzc）
 ```
+
+地图与索引资产经 `CompactAssetCodec` 压缩为 `.tzc` / `.gz`，406 个文件约 1.15 MB；APK 构建时对 `tzc`/`gz` 设置 `noCompress`，并在 release 开启 R8 与资源收缩（约 1.88 MB）。
 
 - 省、市、区县边界主要来自 [阿里云 DataV GeoAtlas](https://geo.datav.aliyun.com/areas_v3/bound/)。
 - 缺少区县的直筒子市与省直辖县级单位（东莞、中山、儋州、嘉峪关、天门、石河子、五家渠、北屯、铁门关、昆玉）使用 [OpenStreetMap](https://www.openstreetmap.org/copyright) 的乡镇街道边界（© OpenStreetMap contributors，[ODbL](https://opendatacommons.org/licenses/odbl/)）。
@@ -115,6 +119,7 @@ lifehub-plugin-travel/
 
 - 全国地图 `data` 响应约 915 KB，provider 分 4 片返回；宿主按 256 KiB 分片拉取并校验 SHA-256。
 - 导出 PNG action 响应约 4.4 MB，分 17 片；宿主合并后保存到相册。
+- 足迹海报分享：插件把 PNG 写入缓存并用 `${applicationId}.fileprovider` 生成只读 URI，经宿主设备服务 `shareFile` 由前台宿主调起系统分享面板；插件进程没有可见 Activity，直接 `startActivity` 会被 Android 10+ 后台启动限制拦截。
 - 单次 Binder 请求仍为 512 KiB；单次传输上限 32 MiB。
 - 地图资产全部随 APK 离线分发，插件不声明网络权限。
 

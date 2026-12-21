@@ -58,6 +58,11 @@
       "id": "region_search",
       "title": "搜索地区",
       "file": "pages/region_search.json"
+    },
+    {
+      "id": "data_settings",
+      "title": "数据与更新",
+      "file": "pages/data_settings.json"
     }
   ],
   "dataSchemaVersion": 3,

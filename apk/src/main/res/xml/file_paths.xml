@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 足迹海报写入 cacheDir/footprints，通过 FileProvider 临时授权给分享目标 -->
+    <cache-path
+        name="footprints"
+        path="footprints/" />
+</paths>
