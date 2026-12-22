@@ -18,12 +18,9 @@
       "sourceId": "travel_rank_overview"
     },
     {
-      "type": "text",
-      "text": "榜单只收录已评分的地区，按平均评分从高到低排列，每个榜单最多显示 20 条。"
-    },
-    {
       "type": "section",
       "title": "省榜",
+      "help": "榜单只收录已评分的地区，按平均评分从高到低排列，每个榜单最多显示 20 条。",
       "children": [
         {
           "type": "recordList",

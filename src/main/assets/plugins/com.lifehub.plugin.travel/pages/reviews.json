@@ -14,14 +14,11 @@
   ],
   "nodes": [
     {
-      "type": "text",
-      "text": "按时间倒序收纳所有地区的评论；可以按关键词、评分星级或省份筛选，每次加载 20 条，底部可继续加载更多。"
-    },
-    {
       "type": "input",
       "id": "query",
       "label": "搜索评论",
       "placeholder": "搜索评论内容、地区名或标签，例如 西湖、美食",
+      "help": "按时间倒序收纳所有地区的评论；可以按关键词、评分星级或省份筛选，每次加载 20 条，底部可继续加载更多。",
       "action": {
         "type": "host",
         "actionId": "com.lifehub.plugin.travel.filter_reviews"

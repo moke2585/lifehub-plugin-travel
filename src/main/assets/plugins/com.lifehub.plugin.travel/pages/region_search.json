@@ -8,6 +8,7 @@
       "id": "query",
       "label": "搜索地区",
       "placeholder": "省、市、区县、镇街名称，例如 杭州、会昌县",
+      "help": "搜索结果里可以直接点亮地区，或进入地区详情评分、写评论。",
       "action": {
         "type": "host",
         "actionId": "com.lifehub.plugin.travel.search_regions"
@@ -20,10 +21,6 @@
         "type": "host",
         "actionId": "com.lifehub.plugin.travel.search_regions"
       }
-    },
-    {
-      "type": "text",
-      "text": "搜索结果里可以直接点亮地区，或进入地区详情评分、写评论。"
     },
     {
       "type": "recordList",
