@@ -490,11 +490,111 @@ class TravelPluginTest {
         )
         assertEquals(1, filteredPage.items.size)
 
-        val refresh = action(TravelPlugin.ACTION_FILTER_REVIEWS, emptyMap())
-        assertTrue(refresh is PluginActionResult.Refresh)
+        val filteredNav = action(
+            TravelPlugin.ACTION_FILTER_REVIEWS,
+            mapOf("query" to "美食", "province" to "浙江", "rating" to "4"),
+        ) as PluginActionResult.Navigate
+        assertEquals(TravelPlugin.PAGE_REVIEWS, filteredNav.pageId)
+        assertEquals(
+            mapOf("query" to "美食", "province" to "浙江", "rating" to "4"),
+            filteredNav.params,
+        )
+        assertEquals(1, load(TravelPlugin.SOURCE_REVIEWS, filteredNav.params).items.size)
+        val resetNav = action(TravelPlugin.ACTION_RESET_REVIEWS, emptyMap()) as PluginActionResult.Navigate
+        assertEquals(TravelPlugin.PAGE_REVIEWS, resetNav.pageId)
+        assertTrue(resetNav.params.isEmpty())
         val more = action(TravelPlugin.ACTION_LOAD_MORE_REVIEWS, emptyMap()) as PluginActionResult.Refresh
         assertTrue(more.append)
         assertEquals(listOf(TravelPlugin.SOURCE_REVIEWS), more.sourceIds)
+    }
+
+    @Test
+    fun placeHeaderDynamicActionClearRatingUndoAndTagDisplayWork() {
+        // 未点亮时主操作为“点亮这里”
+        var header = loadHeader("330106", "西湖区")
+        assertEquals("点亮这里", header.primaryAction?.label)
+        assertEquals("0", header.fieldValues["rating"])
+
+        // 点亮后切换为次级“已点亮 · 点击取消点亮”
+        light("330106", "西湖区", "330100", "杭州市")
+        header = loadHeader("330106", "西湖区")
+        assertEquals("已点亮 · 点击取消点亮", header.primaryAction?.label)
+
+        // 取消点亮带撤销动作，执行撤销后重新点亮
+        val unlit = unlight("330106") as PluginActionResult.Refresh
+        assertEquals("撤销", unlit.undoLabel)
+        val undoLight = unlit.undoAction as PluginAction.Host
+        assertTrue(action(undoLight.actionId, undoLight.params) is PluginActionResult.Refresh)
+        assertTrue(loadHeader("330106", "西湖区").periodLabel.contains("已点亮"))
+
+        // 评分后可清除，清除评分支持撤销，且回填 rating 字段值
+        setRating("330106", 5)
+        assertEquals("5", loadHeader("330106", "西湖区").fieldValues["rating"])
+        val cleared = action(TravelPlugin.ACTION_CLEAR_RATING, mapOf("regionId" to "330106"))
+            as PluginActionResult.Refresh
+        assertEquals("0", loadHeader("330106", "西湖区").fieldValues["rating"])
+        val undoRating = cleared.undoAction as PluginAction.Host
+        assertTrue(action(undoRating.actionId, undoRating.params) is PluginActionResult.Refresh)
+        assertEquals("5", loadHeader("330106", "西湖区").fieldValues["rating"])
+
+        // 带标签发评论：同时清空 comment 与 tags，并在地区页与总评论页展示 #标签
+        val added = addCommentWithParams(
+            "330106", "西湖区", "330100", "杭州市", "330000", "浙江省",
+            "苏堤春晓太美了", "风景,美食",
+        ) as PluginActionResult.Refresh
+        assertEquals(listOf("comment", "tags"), added.clearInputIds)
+        val placeComments = load(TravelPlugin.SOURCE_PLACE_REVIEWS, mapOf("regionId" to "330106"))
+        assertTrue(placeComments.items.single().subtitle.contains("#风景 #美食"))
+        val allComments = load(TravelPlugin.SOURCE_REVIEWS)
+        assertTrue(allComments.items.single().footer.contains("#风景 #美食"))
+
+        // 删除评论支持撤销恢复（保留原内容与标签）
+        val deleted = deleteComment(placeComments.items.single().id) as PluginActionResult.Refresh
+        assertEquals("撤销", deleted.undoLabel)
+        assertTrue(load(TravelPlugin.SOURCE_PLACE_REVIEWS, mapOf("regionId" to "330106")).items.isEmpty())
+        val undoDelete = deleted.undoAction as PluginAction.Host
+        assertTrue(action(undoDelete.actionId, undoDelete.params) is PluginActionResult.Refresh)
+        val restored = load(TravelPlugin.SOURCE_PLACE_REVIEWS, mapOf("regionId" to "330106"))
+        assertEquals(1, restored.items.size)
+        assertTrue(restored.items.single().subtitle.contains("#风景 #美食"))
+    }
+
+    @Test
+    fun provinceCitiesCityPlacesUnratedTabAndMultiTokenSearchWork() {
+        light("330106", "西湖区", "330100", "杭州市")
+        setRating("330106", 5)
+        light("330102", "上城区", "330100", "杭州市")
+
+        // 省页城市列表：已点亮的杭州排在未点亮的宁波前
+        val provinceCities = load(
+            TravelPlugin.SOURCE_PROVINCE_CITIES,
+            mapOf("provinceId" to "330000", "provinceName" to "浙江省"),
+        )
+        assertEquals(2, provinceCities.items.size)
+        assertEquals("杭州市", provinceCities.items[0].title)
+        assertEquals("已点亮城市", provinceCities.items[0].groupTitle)
+        assertEquals("5.0★", provinceCities.items[0].trailing)
+        assertEquals("宁波市", provinceCities.items[1].title)
+
+        // 市页区县列表：支持列表内一键点亮/取消点亮
+        val cityPlaces = load(
+            TravelPlugin.SOURCE_CITY_PLACES,
+            mapOf("cityId" to "330100", "cityName" to "杭州市", "provinceId" to "330000"),
+        )
+        assertEquals(2, cityPlaces.items.size)
+        assertEquals("西湖区", cityPlaces.items[0].title)
+        assertEquals("取消点亮", cityPlaces.items[0].actions.single().label)
+
+        // 评分榜“待评分”标签页列出已点亮但未评分的上城区
+        val unrated = load(TravelPlugin.SOURCE_RANK_UNRATED)
+        assertEquals(1, unrated.items.size)
+        assertEquals("上城区", unrated.items.single().title)
+        assertEquals("去评分", unrated.items.single().trailing)
+
+        // 搜索支持“省 + 区”空格组合关键词
+        val combo = load(TravelPlugin.SOURCE_REGION_SEARCH, mapOf("query" to "浙江 西湖"))
+        assertEquals(1, combo.items.size)
+        assertEquals("西湖区", combo.items.single().title)
     }
 
     @Test

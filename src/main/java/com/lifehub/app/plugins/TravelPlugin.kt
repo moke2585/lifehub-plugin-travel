@@ -17,12 +17,14 @@ import com.lifehub.pluginapi.PluginAction
 import com.lifehub.pluginapi.PluginActionContext
 import com.lifehub.pluginapi.PluginActionHandler
 import com.lifehub.pluginapi.PluginActionResult
+import com.lifehub.pluginapi.PluginButtonEmphasis
 import com.lifehub.pluginapi.PluginConfirmDialog
 import com.lifehub.pluginapi.PluginDataAction
 import com.lifehub.pluginapi.PluginDataItem
 import com.lifehub.pluginapi.PluginDataLimits
 import com.lifehub.pluginapi.PluginDataMigration
 import com.lifehub.pluginapi.PluginDataResult
+import com.lifehub.pluginapi.PluginDataTone
 import com.lifehub.pluginapi.PluginGeoLevel
 import com.lifehub.pluginapi.PluginGeoMapData
 import com.lifehub.pluginapi.PluginGeoPoint
@@ -202,7 +204,9 @@ object TravelPlugin : PluginModule {
     const val SOURCE_SUMMARY: String = "travel_summary"
     const val SOURCE_CHINA_MAP: String = "travel_china_map"
     const val SOURCE_PROVINCE_MAP: String = "travel_province_map"
+    const val SOURCE_PROVINCE_CITIES: String = "travel_province_cities"
     const val SOURCE_CITY_MAP: String = "travel_city_map"
+    const val SOURCE_CITY_PLACES: String = "travel_city_places"
     const val SOURCE_PLACE_HEADER: String = "travel_place_header"
     const val SOURCE_PLACE_REVIEWS: String = "travel_place_reviews"
     const val SOURCE_REVIEWS: String = "travel_reviews"
@@ -212,6 +216,7 @@ object TravelPlugin : PluginModule {
     const val SOURCE_RANK_PROVINCES: String = "travel_rank_provinces"
     const val SOURCE_RANK_CITIES: String = "travel_rank_cities"
     const val SOURCE_RANK_COUNTIES: String = "travel_rank_counties"
+    const val SOURCE_RANK_UNRATED: String = "travel_rank_unrated"
     const val SOURCE_DATA_VERSION: String = "travel_data_version"
     const val SOURCE_DATA_CHANGES: String = "travel_data_changes"
 
@@ -225,13 +230,16 @@ object TravelPlugin : PluginModule {
     const val PAGE_DATA_SETTINGS: String = "data_settings"
 
     const val ACTION_SET_RATING: String = "$PLUGIN_ID.set_rating"
+    const val ACTION_CLEAR_RATING: String = "$PLUGIN_ID.clear_rating"
     const val ACTION_ADD_COMMENT: String = "$PLUGIN_ID.add_comment"
     const val ACTION_DELETE_COMMENT: String = "$PLUGIN_ID.delete_comment"
+    const val ACTION_RESTORE_COMMENT: String = "$PLUGIN_ID.restore_comment"
     const val ACTION_LIGHT: String = "$PLUGIN_ID.light"
     const val ACTION_UNLIGHT: String = "$PLUGIN_ID.unlight"
     const val ACTION_SEARCH_REGIONS: String = "$PLUGIN_ID.search_regions"
     const val ACTION_EXPORT_MAP: String = "$PLUGIN_ID.export_map"
     const val ACTION_FILTER_REVIEWS: String = "$PLUGIN_ID.filter_reviews"
+    const val ACTION_RESET_REVIEWS: String = "$PLUGIN_ID.reset_reviews"
     const val ACTION_LOAD_MORE_REVIEWS: String = "$PLUGIN_ID.load_more_reviews"
     const val ACTION_CHECK_DATA_UPDATE: String = "$PLUGIN_ID.check_data_update"
     const val ACTION_APPLY_DATA_UPDATE: String = "$PLUGIN_ID.apply_data_update"
@@ -342,13 +350,16 @@ object TravelPlugin : PluginModule {
 
     override val actionHandlers: Map<String, PluginActionHandler> = mapOf(
         ACTION_SET_RATING to PluginActionHandler { context -> setRating(context) },
+        ACTION_CLEAR_RATING to PluginActionHandler { context -> clearRating(context) },
         ACTION_ADD_COMMENT to PluginActionHandler { context -> addComment(context) },
         ACTION_DELETE_COMMENT to PluginActionHandler { context -> deleteComment(context) },
+        ACTION_RESTORE_COMMENT to PluginActionHandler { context -> restoreComment(context) },
         ACTION_LIGHT to PluginActionHandler { context -> light(context) },
         ACTION_UNLIGHT to PluginActionHandler { context -> unlight(context) },
         ACTION_SEARCH_REGIONS to PluginActionHandler { context -> openRegionSearch(context) },
         ACTION_EXPORT_MAP to PluginActionHandler { context -> exportChinaMap(context) },
-        ACTION_FILTER_REVIEWS to PluginActionHandler { refreshReviews() },
+        ACTION_FILTER_REVIEWS to PluginActionHandler { context -> filterReviewsAction(context) },
+        ACTION_RESET_REVIEWS to PluginActionHandler { resetReviewsAction() },
         ACTION_LOAD_MORE_REVIEWS to PluginActionHandler { loadMoreReviews() },
         ACTION_CHECK_DATA_UPDATE to PluginActionHandler { context -> checkDataUpdate(context) },
         ACTION_APPLY_DATA_UPDATE to PluginActionHandler { context -> applyDataUpdate(context) },
@@ -365,8 +376,14 @@ object TravelPlugin : PluginModule {
         dataSourceKey(PLUGIN_ID, SOURCE_PROVINCE_MAP) to PluginPageDataHandler { context ->
             loadProvinceMap(context)
         },
+        dataSourceKey(PLUGIN_ID, SOURCE_PROVINCE_CITIES) to PluginPageDataHandler { context ->
+            loadProvinceCities(context)
+        },
         dataSourceKey(PLUGIN_ID, SOURCE_CITY_MAP) to PluginPageDataHandler { context ->
             loadCityMap(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_CITY_PLACES) to PluginPageDataHandler { context ->
+            loadCityPlaces(context)
         },
         dataSourceKey(PLUGIN_ID, SOURCE_PLACE_HEADER) to PluginPageDataHandler { context ->
             loadPlaceHeader(context)
@@ -395,6 +412,9 @@ object TravelPlugin : PluginModule {
         dataSourceKey(PLUGIN_ID, SOURCE_RANK_COUNTIES) to PluginPageDataHandler { context ->
             loadRankCounties(context)
         },
+        dataSourceKey(PLUGIN_ID, SOURCE_RANK_UNRATED) to PluginPageDataHandler { context ->
+            loadRankUnrated(context)
+        },
         dataSourceKey(PLUGIN_ID, SOURCE_DATA_VERSION) to PluginPageDataHandler { context ->
             loadDataVersion(context)
         },
@@ -418,15 +438,54 @@ object TravelPlugin : PluginModule {
         val now = System.currentTimeMillis()
         val record = TravelRating(regionId = regionId, rating = rating, updatedAt = now)
         val existing = storage.get(RATINGS_COLLECTION, regionId)
+        val isLit = storage.get(PLACES_COLLECTION, regionId)?.let { stored ->
+            runCatching { json.decodeFromString<TravelPlace>(stored.payload).lit }.getOrDefault(false)
+        } == true
         return try {
             if (existing != null) {
                 storage.update(RATINGS_COLLECTION, regionId, json.encodeToString(record))
             } else {
                 storage.insert(RATINGS_COLLECTION, json.encodeToString(record), regionId)
             }
-            PluginActionResult.Refresh("已更新评分")
+            val message = if (isLit) {
+                "已评分 $rating 星"
+            } else {
+                "已评分 $rating 星（点亮该地区后会计入榜单与均分）"
+            }
+            PluginActionResult.Refresh(message)
         } catch (error: Exception) {
             PluginActionResult.Failure("评分失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun clearRating(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val regionId = context.request.params["regionId"]?.trim().orEmpty()
+        if (regionId.isBlank() || regionId.length > 32) {
+            return PluginActionResult.Failure("地区信息缺失")
+        }
+        val existing = storage.get(RATINGS_COLLECTION, regionId)
+            ?: return PluginActionResult.ShowMessage("当前尚未评分")
+        val previous = runCatching {
+            json.decodeFromString<TravelRating>(existing.payload)
+        }.getOrNull()
+        return if (storage.delete(RATINGS_COLLECTION, regionId)) {
+            PluginActionResult.Refresh(
+                message = "已清除评分",
+                undoLabel = previous?.let { "撤销" },
+                undoAction = previous?.let { saved ->
+                    PluginAction.Host(
+                        ACTION_SET_RATING,
+                        mapOf(
+                            "regionId" to saved.regionId,
+                            "rating" to saved.rating.toString(),
+                        ),
+                    )
+                },
+            )
+        } else {
+            PluginActionResult.ShowMessage("当前尚未评分")
         }
     }
 
@@ -473,7 +532,7 @@ object TravelPlugin : PluginModule {
             storage.insert(REVIEWS_COLLECTION, json.encodeToString(review), review.id)
             PluginActionResult.Refresh(
                 message = "已发布评论",
-                clearInputIds = listOf("comment"),
+                clearInputIds = listOf("comment", "tags"),
             )
         } catch (error: Exception) {
             PluginActionResult.Failure("发布评论失败：${error.message ?: "未知错误"}")
@@ -485,10 +544,73 @@ object TravelPlugin : PluginModule {
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val id = context.request.params["id"]?.trim().orEmpty()
         if (id.isBlank()) return PluginActionResult.Failure("缺少评论 ID")
+        val existing = storage.get(REVIEWS_COLLECTION, id)?.let { record ->
+            runCatching { json.decodeFromString<TravelReview>(record.payload) }.getOrNull()
+        } ?: return PluginActionResult.Failure("评论不存在")
         return if (storage.delete(REVIEWS_COLLECTION, id)) {
-            PluginActionResult.Refresh("已删除评论")
+            PluginActionResult.Refresh(
+                message = "已删除评论",
+                undoLabel = "撤销",
+                undoAction = PluginAction.Host(
+                    ACTION_RESTORE_COMMENT,
+                    buildMap {
+                        put("id", existing.id)
+                        put("regionId", existing.regionId)
+                        put("regionName", existing.regionName)
+                        put("level", existing.level)
+                        if (existing.cityId.isNotBlank()) put("cityId", existing.cityId)
+                        if (existing.cityName.isNotBlank()) put("cityName", existing.cityName)
+                        if (existing.provinceId.isNotBlank()) put("provinceId", existing.provinceId)
+                        if (existing.provinceName.isNotBlank()) {
+                            put("provinceName", existing.provinceName)
+                        }
+                        put("comment", existing.text)
+                        if (existing.tags.isNotEmpty()) put("tags", existing.tags.joinToString(","))
+                        put("createdAt", existing.createdAt.toString())
+                    },
+                ),
+            )
         } else {
             PluginActionResult.Failure("评论不存在")
+        }
+    }
+
+    private fun restoreComment(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val id = params["id"]?.trim().orEmpty().ifBlank { UUID.randomUUID().toString() }
+        val regionId = params["regionId"]?.trim().orEmpty()
+        val regionName = params["regionName"]?.trim().orEmpty()
+        val text = params["comment"].orEmpty().trim()
+        if (regionId.isBlank() || regionName.isBlank() || text.isBlank()) {
+            return PluginActionResult.Failure("无法恢复评论")
+        }
+        val now = System.currentTimeMillis()
+        val createdAt = params["createdAt"]?.toLongOrNull()?.takeIf { it > 0L } ?: now
+        val review = TravelReview(
+            id = id,
+            regionId = regionId,
+            regionName = regionName,
+            level = params["level"]?.trim().orEmpty().takeIf { levelPattern.matches(it) } ?: "county",
+            cityId = params["cityId"]?.trim().orEmpty(),
+            cityName = params["cityName"]?.trim().orEmpty(),
+            provinceId = params["provinceId"]?.trim().orEmpty(),
+            provinceName = params["provinceName"]?.trim().orEmpty(),
+            text = text.take(MAX_COMMENT_LENGTH),
+            tags = parseReviewTags(params["tags"]),
+            createdAt = createdAt,
+            updatedAt = now,
+        )
+        return try {
+            if (storage.get(REVIEWS_COLLECTION, id) != null) {
+                storage.update(REVIEWS_COLLECTION, id, json.encodeToString(review))
+            } else {
+                storage.insert(REVIEWS_COLLECTION, json.encodeToString(review), id)
+            }
+            PluginActionResult.Refresh("已恢复评论")
+        } catch (error: Exception) {
+            PluginActionResult.Failure("恢复评论失败：${error.message ?: "未知错误"}")
         }
     }
 
@@ -547,11 +669,32 @@ object TravelPlugin : PluginModule {
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val regionId = context.request.params["regionId"]?.trim().orEmpty()
         if (regionId.isBlank()) return PluginActionResult.Failure("地区信息缺失")
-        if (storage.get(PLACES_COLLECTION, regionId) == null) {
-            return PluginActionResult.ShowMessage("这里还没有点亮")
-        }
+        val existingRecord = storage.get(PLACES_COLLECTION, regionId)
+            ?: return PluginActionResult.ShowMessage("这里还没有点亮")
+        val existing = runCatching {
+            json.decodeFromString<TravelPlace>(existingRecord.payload)
+        }.getOrNull()
         return if (storage.delete(PLACES_COLLECTION, regionId)) {
-            PluginActionResult.Refresh("已取消点亮")
+            PluginActionResult.Refresh(
+                message = "已取消点亮",
+                undoLabel = existing?.let { "撤销" },
+                undoAction = existing?.let { place ->
+                    PluginAction.Host(
+                        ACTION_LIGHT,
+                        buildMap {
+                            put("regionId", place.id)
+                            put("regionName", place.name)
+                            put("level", place.level)
+                            if (place.cityId.isNotBlank()) put("cityId", place.cityId)
+                            if (place.cityName.isNotBlank()) put("cityName", place.cityName)
+                            if (place.provinceId.isNotBlank()) put("provinceId", place.provinceId)
+                            if (place.provinceName.isNotBlank()) {
+                                put("provinceName", place.provinceName)
+                            }
+                        },
+                    )
+                },
+            )
         } else {
             PluginActionResult.ShowMessage("这里还没有点亮")
         }
@@ -589,7 +732,22 @@ object TravelPlugin : PluginModule {
         }
     }
 
-    private fun refreshReviews(): PluginActionResult = PluginActionResult.Refresh()
+    private fun filterReviewsAction(context: PluginActionContext): PluginActionResult {
+        val params = context.request.params
+        val query = params["query"]?.trim().orEmpty().take(40)
+        val province = params["province"]?.trim().orEmpty().take(32)
+        val rating = params["rating"]?.trim()?.lowercase(Locale.US).orEmpty()
+            .takeIf { it.isNotBlank() && it != "all" }
+        val nextParams = buildMap {
+            if (query.isNotBlank()) put("query", query)
+            if (province.isNotBlank()) put("province", province)
+            if (rating != null) put("rating", rating)
+        }
+        return PluginActionResult.Navigate(PAGE_REVIEWS, nextParams)
+    }
+
+    private fun resetReviewsAction(): PluginActionResult =
+        PluginActionResult.Navigate(PAGE_REVIEWS, emptyMap())
 
     private fun loadMoreReviews(): PluginActionResult = PluginActionResult.Refresh(
         sourceIds = listOf(SOURCE_REVIEWS),
@@ -859,12 +1017,27 @@ object TravelPlugin : PluginModule {
             ?: return errorResult("插件未获得私有存储授权")
         val snapshot = readSnapshot(storage)
         val cityCount = snapshot.litCityIds.count { it.isNotBlank() }
+        val provinceCount = snapshot.litPlaces.mapNotNull { place ->
+            place.provinceId.takeIf { it.isNotBlank() }
+        }.distinct().size
+        val index = loadRegionIndex(context.assetReader)
+        val totalCounties = index?.regions?.count { it.getOrNull(2) == "d" } ?: 0
+        val progressLabel = when {
+            snapshot.litPlaces.isEmpty() -> "点击地图开始点亮"
+            totalCounties > 0 -> {
+                val pct = (snapshot.litPlaces.size.toFloat() / totalCounties * 100f).coerceIn(0f, 100f)
+                "已去过 $provinceCount 省 · 全国 ${String.format(Locale.US, "%.1f%%", pct)}"
+            }
+            provinceCount > 0 -> "已去过 $provinceCount 个省份"
+            else -> ""
+        }
         return PluginDataResult(
             metrics = listOf(
                 PluginMetric(label = "到过的城市", value = cityCount.toString()),
                 PluginMetric(label = "点亮区域", value = snapshot.litPlaces.size.toString()),
                 PluginMetric(label = "旅行评论", value = snapshot.reviews.size.toString()),
             ),
+            periodLabel = progressLabel,
             emptyTitle = if (snapshot.places.isEmpty()) "还没有点亮任何地方" else "",
             emptyMessage = if (snapshot.places.isEmpty()) {
                 "打开地图，逐级点亮你去过的省市与区县。"
@@ -988,6 +1161,65 @@ object TravelPlugin : PluginModule {
         )
     }
 
+    /** 省页辅助城市列表：方便手机端点击面积较小的城市，并按点亮状态分组置顶。 */
+    private fun loadProvinceCities(context: PluginPageDataContext): PluginDataResult {
+        val params = context.request.params
+        val provinceId = params["provinceId"]?.trim().orEmpty()
+            .ifBlank { params["regionId"]?.trim().orEmpty() }
+        if (!adcodePattern.matches(provinceId)) {
+            return errorResult("省份信息缺失，请返回地图重新选择")
+        }
+        val asset = loadAsset(context, "$PROVINCE_MAP_PREFIX$provinceId.json")
+            ?: return errorResult("缺少这张省份地图")
+        val snapshot = readSnapshot(context.storage)
+        val provinceName = params["provinceName"]?.trim().orEmpty().ifBlank { asset.provinceName }
+        val cityRegions = asset.regions
+            .filter { it.geoLevel() == PluginGeoLevel.CITY && it.name.isNotBlank() }
+            .sortedWith(
+                compareByDescending<TravelRegionAsset> { it.id in snapshot.litCityIds }
+                    .thenByDescending { snapshot.cityRating(it.id) ?: -1.0 }
+                    .thenBy { it.name },
+            )
+        val items = cityRegions.map { region ->
+            val lit = region.id in snapshot.litCityIds
+            val litDistricts = snapshot.litPlaces.count { it.cityId == region.id }
+            val rating = snapshot.cityRating(region.id)
+            val openCity = PluginAction.Navigate(
+                PAGE_CITY,
+                buildMap {
+                    put("cityId", region.id)
+                    put("cityName", region.name)
+                    put("provinceId", provinceId)
+                    if (provinceName.isNotBlank()) put("provinceName", provinceName)
+                },
+            )
+            PluginDataItem(
+                id = "province-city-${region.id}",
+                title = region.name,
+                subtitle = if (lit) {
+                    buildString {
+                        append("已点亮 $litDistricts 个区域")
+                        rating?.let { append(" · 平均 ").append(formatRating(it)).append(" 星") }
+                    }
+                } else {
+                    "暂未点亮 · 点击查看下属区县"
+                },
+                subtitleMaxLines = 2,
+                leadingText = if (lit) "✨" else "🏙️",
+                trailing = rating?.let { "${formatRating(it)}★" }
+                    ?: if (lit) "已点亮" else "未点亮",
+                groupTitle = if (lit) "已点亮城市" else "未点亮城市",
+                tone = if (lit) PluginDataTone.POSITIVE else PluginDataTone.NEUTRAL,
+                clickAction = openCity,
+            )
+        }
+        return PluginDataResult(
+            items = items,
+            emptyTitle = "暂无城市数据",
+            emptyMessage = "请返回地图选择其他省份。",
+        )
+    }
+
     private fun loadCityMap(context: PluginPageDataContext): PluginDataResult {
         val params = context.request.params
         val cityId = params["cityId"]?.trim().orEmpty()
@@ -1054,6 +1286,79 @@ object TravelPlugin : PluginModule {
         )
     }
 
+    /** 市页区县/街道列表：支持一键快速点亮/取消点亮，或点整行进入详情评分与写评论。 */
+    private fun loadCityPlaces(context: PluginPageDataContext): PluginDataResult {
+        val params = context.request.params
+        val cityId = params["cityId"]?.trim().orEmpty()
+        if (!adcodePattern.matches(cityId)) {
+            return errorResult("城市信息缺失，请返回地图重新选择")
+        }
+        val asset = loadAsset(context, "$CITY_MAP_PREFIX$cityId.json")
+            ?: return errorResult("缺少这张城市地图")
+        val snapshot = readSnapshot(context.storage)
+        val cityName = params["cityName"]?.trim().orEmpty().ifBlank { asset.cityName }
+        val provinceName = params["provinceName"]?.trim().orEmpty().ifBlank { asset.provinceName }
+        val provinceId = params["provinceId"]?.trim().orEmpty().ifBlank { asset.provinceId }
+        val sortedRegions = asset.regions
+            .filter { it.name.isNotBlank() }
+            .sortedWith(
+                compareByDescending<TravelRegionAsset> { it.id in snapshot.litIds }
+                    .thenByDescending { snapshot.regionRating(it.id) ?: -1.0 }
+                    .thenBy { it.name },
+            )
+        val items = sortedRegions.map { region ->
+            val lit = region.id in snapshot.litIds
+            val rating = snapshot.regionRating(region.id)
+            val commentCount = snapshot.regionCommentCount(region.id)
+            val placeParams = buildMap {
+                put("regionId", region.id)
+                put("regionName", region.name)
+                put("level", region.level.ifBlank { "county" })
+                put("cityId", cityId)
+                put("cityName", cityName)
+                if (provinceId.isNotBlank()) put("provinceId", provinceId)
+                if (provinceName.isNotBlank()) put("provinceName", provinceName)
+                rating?.let { put("rating", it.roundToInt().toString()) }
+            }
+            val openDetail = PluginAction.Navigate(PAGE_PLACE, placeParams)
+            val toggleAction = PluginDataAction(
+                label = if (lit) "取消点亮" else "点亮",
+                action = PluginAction.Host(
+                    if (lit) ACTION_UNLIGHT else ACTION_LIGHT,
+                    placeParams,
+                ),
+            )
+            PluginDataItem(
+                id = "city-place-${region.id}",
+                title = region.name,
+                subtitle = buildString {
+                    append(if (lit) "已点亮" else "未点亮")
+                    if (rating != null) {
+                        append(" · ").append(formatRating(rating)).append(" 星")
+                    } else if (lit) {
+                        append(" · 待评分")
+                    }
+                    if (commentCount > 0) {
+                        append(" · ").append(commentCount).append(" 条评论")
+                    }
+                },
+                subtitleMaxLines = 2,
+                leadingText = if (lit) "✨" else "📍",
+                trailing = rating?.let { "${formatRating(it)}★" }
+                    ?: if (lit) "已点亮" else "",
+                groupTitle = if (lit) "已点亮" else "未点亮",
+                tone = if (lit) PluginDataTone.POSITIVE else PluginDataTone.NEUTRAL,
+                clickAction = openDetail,
+                actions = listOf(toggleAction),
+            )
+        }
+        return PluginDataResult(
+            items = items,
+            emptyTitle = "暂无下属区域",
+            emptyMessage = "请返回地图选择其他城市。",
+        )
+    }
+
     private fun loadPlaceHeader(context: PluginPageDataContext): PluginDataResult {
         val params = context.request.params
         val regionId = params["regionId"]?.trim().orEmpty()
@@ -1078,11 +1383,41 @@ object TravelPlugin : PluginModule {
             append(commentCount)
             append(" 条评论")
         }
+        val toggleParams = buildMap {
+            put("regionId", regionId)
+            put("regionName", regionName)
+            params["level"]?.takeIf { it.isNotBlank() }?.let { put("level", it) }
+            params["cityId"]?.takeIf { it.isNotBlank() }?.let { put("cityId", it) }
+            if (cityName.isNotBlank()) put("cityName", cityName)
+            params["provinceId"]?.takeIf { it.isNotBlank() }?.let { put("provinceId", it) }
+            if (provinceName.isNotBlank()) put("provinceName", provinceName)
+        }
+        val primaryToggle = if (lit) {
+            PluginDataAction(
+                label = "已点亮 · 点击取消点亮",
+                action = PluginAction.Host(ACTION_UNLIGHT, toggleParams),
+                emphasis = PluginButtonEmphasis.SECONDARY,
+            )
+        } else {
+            PluginDataAction(
+                label = "点亮这里",
+                action = PluginAction.Host(ACTION_LIGHT, toggleParams),
+                emphasis = PluginButtonEmphasis.PRIMARY,
+            )
+        }
         return PluginDataResult(
             metrics = listOf(
-                PluginMetric(label = location, value = regionName),
+                PluginMetric(
+                    label = location,
+                    value = regionName,
+                    tone = if (lit) PluginDataTone.POSITIVE else PluginDataTone.NEUTRAL,
+                ),
             ),
             periodLabel = state,
+            primaryAction = primaryToggle,
+            fieldValues = mapOf(
+                "rating" to (rating?.roundToInt()?.toString() ?: "0"),
+            ),
         )
     }
 
@@ -1096,15 +1431,23 @@ object TravelPlugin : PluginModule {
             .sortedByDescending { it.createdAt }
             .take(PluginDataLimits.MAX_ITEMS)
             .map { review ->
+                val subtitle = buildString {
+                    append(formatDate(review.createdAt))
+                    if (review.tags.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(review.tags.joinToString(" ") { "#$it" })
+                    }
+                }
                 PluginDataItem(
                     id = review.id,
                     title = review.text.take(360).ifBlank { "未填写评论" },
-                    subtitle = formatDate(review.createdAt),
-                    titleMaxLines = 4,
-                    subtitleMaxLines = 1,
+                    subtitle = subtitle,
+                    titleMaxLines = 5,
+                    subtitleMaxLines = 2,
                     roomy = true,
                     swipeLeftAction = deleteCommentAction(review.id),
                     actions = listOf(deleteCommentAction(review.id)),
+                    actionsInMenu = true,
                 )
             }
         return PluginDataResult(
@@ -1241,12 +1584,17 @@ object TravelPlugin : PluginModule {
             ?: return errorResult("地区索引解析失败")
         ensureRegionDataUpToDate(storage, index)
         val snapshot = readSnapshot(storage)
+        val tokens = query.split(Regex("\\s+")).filter { it.isNotBlank() }
         val items = index.regions
             .asSequence()
-            .filter { entry -> entry.size >= 7 && entry[1].contains(query, ignoreCase = true) }
+            .filter { entry ->
+                if (entry.size < 7) return@filter false
+                val haystack = "${entry[4]} ${entry[6]} ${entry[1]}"
+                tokens.all { token -> haystack.contains(token, ignoreCase = true) }
+            }
             .sortedWith(
                 compareBy<List<String>>(
-                    { entry -> searchMatchRank(entry[1], query) },
+                    { entry -> searchMatchRank(entry[1], query, tokens) },
                     { entry -> entry[1].length },
                     { entry -> searchLevelRank(entry[2]) },
                 ),
@@ -1257,14 +1605,16 @@ object TravelPlugin : PluginModule {
         return PluginDataResult(
             items = items,
             emptyTitle = "没有找到「$query」",
-            emptyMessage = "换个名称试试，或直接打开地图逐级点亮。",
+            emptyMessage = "换个名称试试（支持“浙江 西湖”组合搜索），或直接打开地图逐级点亮。",
         )
     }
 
-    private fun searchMatchRank(name: String, query: String): Int = when {
+    private fun searchMatchRank(name: String, query: String, tokens: List<String>): Int = when {
         name.equals(query, ignoreCase = true) -> 0
         name.startsWith(query, ignoreCase = true) -> 1
-        else -> 2
+        name.contains(query, ignoreCase = true) -> 2
+        tokens.any { name.contains(it, ignoreCase = true) } -> 3
+        else -> 4
     }
 
     private fun searchLevelRank(level: String): Int = when (level) {
@@ -1359,13 +1709,16 @@ object TravelPlugin : PluginModule {
             id = "search-$level-$id",
             title = name,
             subtitle = subtitle,
+            titleMaxLines = 2,
+            subtitleMaxLines = 2,
             leadingText = when (level) {
                 "p" -> "省"
                 "c" -> "市"
                 else -> "区"
             },
-            trailing = rating?.let { formatRating(it) }
-                ?: if (level == "d" && !lit) "未点亮" else "",
+            trailing = rating?.let { "${formatRating(it)}★" }
+                ?: if (level == "d" && !lit) "未点亮" else if (lit) "已点亮" else "",
+            tone = if (lit) PluginDataTone.POSITIVE else PluginDataTone.NEUTRAL,
             clickAction = openAction,
             actions = actions,
         )
@@ -1458,6 +1811,56 @@ object TravelPlugin : PluginModule {
         )
     }
 
+    /** 已点亮但尚未评分的地区列表，方便在评分榜页直接跳转补评。 */
+    private fun loadRankUnrated(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage
+            ?: return errorResult("插件未获得私有存储授权")
+        val snapshot = readSnapshot(storage)
+        val items = snapshot.unratedLitPlaces
+            .sortedWith(
+                compareByDescending<TravelPlace> { it.visitedAt }
+                    .thenByDescending { it.updatedAt }
+                    .thenBy { it.name },
+            )
+            .take(PluginDataLimits.MAX_ITEMS)
+            .map { place ->
+                val location = listOf(place.provinceName, place.cityName)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" · ")
+                val openAction = PluginAction.Navigate(
+                    PAGE_PLACE,
+                    buildMap {
+                        put("regionId", place.id)
+                        put("regionName", place.name)
+                        put("level", place.level.ifBlank { "county" })
+                        if (place.cityId.isNotBlank()) put("cityId", place.cityId)
+                        if (place.cityName.isNotBlank()) put("cityName", place.cityName)
+                        if (place.provinceId.isNotBlank()) put("provinceId", place.provinceId)
+                        if (place.provinceName.isNotBlank()) put("provinceName", place.provinceName)
+                    },
+                )
+                PluginDataItem(
+                    id = "unrated-${place.id}",
+                    title = place.name,
+                    subtitle = location.ifBlank { "已点亮 · 尚未评分" },
+                    subtitleMaxLines = 2,
+                    leadingText = "⭐",
+                    trailing = "去评分",
+                    clickAction = openAction,
+                )
+            }
+        return PluginDataResult(
+            items = items,
+            emptyTitle = if (snapshot.litPlaces.isEmpty()) "还没有点亮地区" else "全部已评分",
+            emptyMessage = if (snapshot.litPlaces.isEmpty()) {
+                "先在地图上点亮去过的地区，再给它们打分吧。"
+            } else {
+                "所有已点亮的地区都已完成评分。"
+            },
+        )
+    }
+
     private fun loadDataVersion(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
             ?: return errorResult("插件未获得私有存储授权")
@@ -1521,6 +1924,7 @@ object TravelPlugin : PluginModule {
                             "对齐点亮 ${applied.adjustedPlaces} 条、评论 ${applied.adjustedReviews} 条",
                         leadingText = "本地",
                         titleMaxLines = 2,
+                        subtitleMaxLines = 2,
                     ),
                 )
             }
@@ -1655,6 +2059,7 @@ object TravelPlugin : PluginModule {
                 id = "$page-${entry.id}",
                 title = entry.name,
                 subtitle = entry.subtitle,
+                subtitleMaxLines = 2,
                 leadingText = leading,
                 trailing = formatRating(entry.rating),
                 clickAction = clickAction,
@@ -1780,21 +2185,26 @@ object TravelPlugin : PluginModule {
         return PluginDataItem(
             id = id,
             title = location,
-            subtitle = commentPreview(text, if (compact) 120 else 200)
+            subtitle = commentPreview(text, if (compact) 120 else 240)
                 .ifBlank { "未填写评论" },
             leadingText = "📍",
             footer = buildString {
                 append(formatDate(createdAt))
                 append(" · ")
                 append(if (rating != null) "地区评分 ${rating} 星" else "地区未评分")
+                if (tags.isNotEmpty()) {
+                    append(" · ")
+                    append(tags.joinToString(" ") { "#$it" })
+                }
             },
-            titleMaxLines = 1,
-            subtitleMaxLines = 1,
+            titleMaxLines = 2,
+            subtitleMaxLines = 3,
             clickAction = PluginAction.Navigate(PAGE_PLACE, regionParams(rating)),
             swipeLeftAction = deleteCommentAction(id),
+            actionsInMenu = true,
             actions = listOf(
                 PluginDataAction(
-                    label = "查看",
+                    label = "查看地区",
                     action = PluginAction.Navigate(PAGE_PLACE, regionParams(rating)),
                 ),
                 deleteCommentAction(id),
