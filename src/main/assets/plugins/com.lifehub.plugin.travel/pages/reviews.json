@@ -14,61 +14,80 @@
   ],
   "nodes": [
     {
-      "type": "input",
-      "id": "query",
-      "label": "搜索评论",
-      "placeholder": "搜索评论内容、地区名或标签，例如 西湖、美食",
-      "help": "按时间倒序收纳所有地区的评论；可以按关键词、评分星级或省份筛选，每次加载 20 条，底部可继续加载更多。",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.filter_reviews"
-      }
-    },
-    {
-      "type": "segmented",
-      "id": "rating",
-      "label": "评分星级",
-      "defaultValue": "all",
-      "options": [
+      "type": "section",
+      "title": "筛选评论",
+      "help": "按时间倒序收纳所有地区的评论；支持按关键词（内容/地区/标签）、地区评分星级或省份组合筛选，底部可继续加载更多。",
+      "children": [
         {
-          "label": "全部",
-          "value": "all"
+          "type": "input",
+          "id": "query",
+          "label": "关键词或标签",
+          "placeholder": "搜索内容、地区名或标签，如 西湖、美食",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.travel.filter_reviews"
+          }
         },
         {
-          "label": "5 星",
-          "value": "5"
+          "type": "segmented",
+          "id": "rating",
+          "defaultValue": "all",
+          "options": [
+            {
+              "label": "全部",
+              "value": "all"
+            },
+            {
+              "label": "5 星",
+              "value": "5"
+            },
+            {
+              "label": "4 星",
+              "value": "4"
+            },
+            {
+              "label": "≤3 星",
+              "value": "low"
+            }
+          ],
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.travel.filter_reviews"
+          }
         },
         {
-          "label": "4 星",
-          "value": "4"
+          "type": "input",
+          "id": "province",
+          "label": "省份（可选）",
+          "placeholder": "输入省份名称或代码，如 浙江、330000",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.travel.filter_reviews"
+          }
         },
         {
-          "label": "3 星及以下",
-          "value": "low"
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "label": "应用筛选",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.travel.filter_reviews"
+              }
+            },
+            {
+              "type": "button",
+              "label": "重置筛选",
+              "emphasis": "secondary",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.travel.reset_reviews"
+              }
+            }
+          ]
         }
-      ],
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.filter_reviews"
-      }
-    },
-    {
-      "type": "input",
-      "id": "province",
-      "label": "省份筛选",
-      "placeholder": "输入省份名称或代码，例如 浙江、330000（留空为全部）",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.filter_reviews"
-      }
-    },
-    {
-      "type": "button",
-      "label": "应用筛选",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.filter_reviews"
-      }
+      ]
     },
     {
       "type": "recordList",

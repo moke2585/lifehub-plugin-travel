@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "province",
   "title": "省份足迹",
   "topBarActions": [
@@ -30,18 +30,34 @@
   ],
   "nodes": [
     {
-      "type": "geoMap",
-      "sourceId": "travel_province_map",
-      "height": 520,
-      "zoomable": true,
-      "action": {
-        "type": "navigate",
-        "pageId": "city"
-      }
-    },
-    {
-      "type": "text",
-      "text": "市名旁显示已点亮区县的平均评分；点击城市查看区县。"
+      "type": "pane",
+      "primaryWeight": 0.56,
+      "primary": [
+        {
+          "type": "geoMap",
+          "sourceId": "travel_province_map",
+          "height": 480,
+          "zoomable": true,
+          "action": {
+            "type": "navigate",
+            "pageId": "city"
+          }
+        }
+      ],
+      "secondary": [
+        {
+          "type": "title",
+          "text": "城市列表",
+          "level": 3,
+          "help": "市名旁显示已点亮区县的平均评分；点击地图或下方城市均可进入查看区县。"
+        },
+        {
+          "type": "recordList",
+          "sourceId": "travel_province_cities",
+          "emptyTitle": "暂无城市数据",
+          "emptyMessage": "请返回地图选择其他省份。"
+        }
+      ]
     }
   ]
 }

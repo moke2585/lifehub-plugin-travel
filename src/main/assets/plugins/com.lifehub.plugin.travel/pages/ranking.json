@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "ranking",
   "title": "评分榜",
   "topBarActions": [
@@ -18,10 +18,42 @@
       "sourceId": "travel_rank_overview"
     },
     {
-      "type": "section",
-      "title": "省榜",
-      "help": "榜单只收录已评分的地区，按平均评分从高到低排列，每个榜单最多显示 20 条。",
+      "type": "tabs",
+      "id": "rankTab",
+      "defaultValue": "provinces",
+      "options": [
+        {
+          "label": "省榜",
+          "value": "provinces"
+        },
+        {
+          "label": "市榜",
+          "value": "cities"
+        },
+        {
+          "label": "县区榜",
+          "value": "counties"
+        },
+        {
+          "label": "待评分",
+          "value": "unrated"
+        }
+      ]
+    },
+    {
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "rankTab",
+        "value": "provinces"
+      },
       "children": [
+        {
+          "type": "title",
+          "text": "省份评分榜",
+          "level": 3,
+          "help": "榜单只收录已点亮且有评分的地区，按平均评分从高到低排列，每个榜单最多显示 20 条。"
+        },
         {
           "type": "recordList",
           "sourceId": "travel_rank_provinces",
@@ -31,9 +63,18 @@
       ]
     },
     {
-      "type": "section",
-      "title": "市榜",
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "rankTab",
+        "value": "cities"
+      },
       "children": [
+        {
+          "type": "title",
+          "text": "城市评分榜",
+          "level": 3
+        },
         {
           "type": "recordList",
           "sourceId": "travel_rank_cities",
@@ -43,14 +84,45 @@
       ]
     },
     {
-      "type": "section",
-      "title": "县区榜",
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "rankTab",
+        "value": "counties"
+      },
       "children": [
+        {
+          "type": "title",
+          "text": "区县评分榜",
+          "level": 3
+        },
         {
           "type": "recordList",
           "sourceId": "travel_rank_counties",
           "emptyTitle": "还没有评分的区县",
           "emptyMessage": "点亮区县并提交星级评分后，会出现在这里。"
+        }
+      ]
+    },
+    {
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "rankTab",
+        "value": "unrated"
+      },
+      "children": [
+        {
+          "type": "title",
+          "text": "已点亮但未评分",
+          "level": 3,
+          "help": "点击任意地区可直接进入详情页补打星级评分。"
+        },
+        {
+          "type": "recordList",
+          "sourceId": "travel_rank_unrated",
+          "emptyTitle": "全部已评分",
+          "emptyMessage": "所有已点亮的地区都已完成评分。"
         }
       ]
     }

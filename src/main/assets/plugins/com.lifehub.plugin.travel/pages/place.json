@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "place",
   "title": "地区详情",
   "topBarActions": [
@@ -22,65 +22,95 @@
   ],
   "nodes": [
     {
-      "type": "metrics",
-      "sourceId": "travel_place_header"
-    },
-    {
-      "type": "text",
-      "text": "点亮、评分、评论互不影响；评分针对整个地区，只保留一个，可随时修改。"
-    },
-    {
-      "type": "button",
-      "label": "点亮这里",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.light"
-      }
-    },
-    {
-      "type": "button",
-      "label": "取消点亮",
-      "emphasis": "secondary",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.unlight"
-      }
-    },
-    {
-      "type": "rating",
-      "id": "rating",
-      "label": "地区评分",
-      "max": 5,
-      "defaultValue": "0"
-    },
-    {
-      "type": "button",
-      "label": "提交评分",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.set_rating"
-      }
-    },
-    {
-      "type": "input",
-      "id": "comment",
-      "label": "评论",
-      "placeholder": "说说你在这里的经历、印象或推荐…",
-      "multiline": true
-    },
-    {
-      "type": "button",
-      "label": "发布评论",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.travel.add_comment"
-      }
-    },
-    {
-      "type": "recordList",
-      "sourceId": "travel_place_reviews",
-      "emptyTitle": "还没有评论",
-      "emptyMessage": "写点什么，记录你在这里的经历与感受。"
+      "type": "pane",
+      "primaryWeight": 0.46,
+      "primary": [
+        {
+          "type": "metrics",
+          "sourceId": "travel_place_header"
+        },
+        {
+          "type": "actionButton",
+          "sourceId": "travel_place_header",
+          "fallbackLabel": "点亮这里"
+        },
+        {
+          "type": "section",
+          "title": "地区评分",
+          "help": "点亮、评分与评论三者互不影响；评分针对整个地区，只保留最新一次，点亮后会计入市/省平均分与评分榜。",
+          "children": [
+            {
+              "type": "rating",
+              "id": "rating",
+              "label": "星级评价",
+              "max": 5,
+              "defaultValue": "0"
+            },
+            {
+              "type": "row",
+              "children": [
+                {
+                  "type": "button",
+                  "label": "保存评分",
+                  "action": {
+                    "type": "host",
+                    "actionId": "com.lifehub.plugin.travel.set_rating"
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "清除评分",
+                  "emphasis": "secondary",
+                  "action": {
+                    "type": "host",
+                    "actionId": "com.lifehub.plugin.travel.clear_rating"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "title": "写旅行评论",
+          "children": [
+            {
+              "type": "input",
+              "id": "comment",
+              "label": "评论内容",
+              "placeholder": "说说你在这里的经历、印象或推荐…",
+              "multiline": true
+            },
+            {
+              "type": "input",
+              "id": "tags",
+              "label": "标签（可选）",
+              "placeholder": "如：美食、夜景、亲子（逗号或空格分隔）"
+            },
+            {
+              "type": "button",
+              "label": "发布评论",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.travel.add_comment"
+              }
+            }
+          ]
+        }
+      ],
+      "secondary": [
+        {
+          "type": "title",
+          "text": "该地区评论",
+          "level": 3
+        },
+        {
+          "type": "recordList",
+          "sourceId": "travel_place_reviews",
+          "emptyTitle": "还没有评论",
+          "emptyMessage": "写点什么，记录你在这里的经历与感受。"
+        }
+      ]
     }
   ]
 }

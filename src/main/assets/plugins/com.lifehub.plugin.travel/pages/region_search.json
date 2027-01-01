@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "region_search",
   "title": "搜索地区",
   "nodes": [
@@ -7,8 +7,9 @@
       "type": "input",
       "id": "query",
       "label": "搜索地区",
-      "placeholder": "省、市、区县、镇街名称，例如 杭州、会昌县",
-      "help": "搜索结果里可以直接点亮地区，或进入地区详情评分、写评论。",
+      "placeholder": "如：杭州、浙江 西湖、虎门镇",
+      "autofocus": true,
+      "help": "支持省、市、区县、镇街名及空格组合搜索；结果中可直接一键点亮，或点整行进入详情评分写评论。",
       "action": {
         "type": "host",
         "actionId": "com.lifehub.plugin.travel.search_regions"
@@ -26,7 +27,7 @@
       "type": "recordList",
       "sourceId": "travel_region_search",
       "emptyTitle": "输入地名开始搜索",
-      "emptyMessage": "支持省、市、区县与镇街名称，例如 杭州、会昌县、虎门镇。"
+      "emptyMessage": "支持省、市、区县与镇街名称，例如 杭州、浙江 西湖、虎门镇。"
     }
   ]
 }

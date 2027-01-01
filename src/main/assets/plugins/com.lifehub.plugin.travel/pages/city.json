@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "city",
   "title": "城市足迹",
   "topBarActions": [
@@ -30,18 +30,34 @@
   ],
   "nodes": [
     {
-      "type": "geoMap",
-      "sourceId": "travel_city_map",
-      "height": 520,
-      "zoomable": true,
-      "action": {
-        "type": "navigate",
-        "pageId": "place"
-      }
-    },
-    {
-      "type": "text",
-      "text": "点击地区进入详情；点亮、评分、评论互不影响。"
+      "type": "pane",
+      "primaryWeight": 0.56,
+      "primary": [
+        {
+          "type": "geoMap",
+          "sourceId": "travel_city_map",
+          "height": 480,
+          "zoomable": true,
+          "action": {
+            "type": "navigate",
+            "pageId": "place"
+          }
+        }
+      ],
+      "secondary": [
+        {
+          "type": "title",
+          "text": "下属区域",
+          "level": 3,
+          "help": "列表内可直接一键点亮或取消点亮；点击区域名称或地图进入详情页评分与写评论。"
+        },
+        {
+          "type": "recordList",
+          "sourceId": "travel_city_places",
+          "emptyTitle": "暂无下属区域",
+          "emptyMessage": "请返回地图选择其他城市。"
+        }
+      ]
     }
   ]
 }
